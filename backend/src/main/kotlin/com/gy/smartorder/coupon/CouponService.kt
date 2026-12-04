@@ -52,4 +52,10 @@ class CouponService(
         coupon.markUsed()
         return coupon.discountAmount
     }
+
+    /** 주문 취소 시 그 주문에 쓴 쿠폰을 다시 쓸 수 있게 되돌린다. 쿠폰이 없어졌으면 되돌릴 대상이 없으므로 무시한다. */
+    @Transactional
+    fun restore(memberId: Long, couponId: Long) {
+        couponRepository.findByIdAndMemberId(couponId, memberId)?.markUnused()
+    }
 }

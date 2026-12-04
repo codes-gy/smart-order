@@ -72,4 +72,14 @@ class MemberServiceTest {
         assertThat(rewards.stampGoal).isEqualTo(10)
         assertThat(rewards.availableCouponCount).isEqualTo(0)
     }
+
+    @Test
+    fun `주문 취소로 스탬프 리워드를 되돌리면 목표치만큼 다시 쌓인다`() {
+        val target = member(stampCount = 2)
+        given(memberRepository.findById(1L)).willReturn(Optional.of(target))
+
+        memberService.restoreStamp(1L)
+
+        assertThat(target.stampCount).isEqualTo(12)
+    }
 }
