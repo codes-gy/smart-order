@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { storeApi } from "@/api/storeApi";
 import { StoreDetailRouter } from "@/routers/StoreDetailRouter";
-import { buildStoreJsonLd } from "@/utils/structuredData";
+import { buildStoreJsonLd, serializeJsonLd } from "@/utils/structuredData";
 import { ApiError } from "@/types/common.types";
 import type { StoreDetail } from "@/types/store.types";
 
@@ -44,7 +44,7 @@ export default async function StoreDetailPage({ params }: PageProps<"/store/[sto
       {/* PRD 5.1: 구조화된 데이터(JSON-LD)로 검색 엔진 노출 최적화 */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
       />
       <StoreDetailRouter initialStore={store} />
     </>
