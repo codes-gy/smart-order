@@ -24,7 +24,10 @@ export function useStoreAdminOrders(storeId: string): UseStoreAdminOrdersResult 
   });
 
   const advanceMutation = useMutation({
-    mutationFn: (orderId: string) => orderApi.advance(orderId),
+    mutationFn: (orderId: string) => {
+      const current = ordersQuery.data?.find((order) => order.orderId === orderId)?.status ?? "PENDING";
+      return orderApi.advance(orderId, current);
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
   });
 

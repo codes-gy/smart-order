@@ -1,16 +1,4 @@
-import {
-  mockCoupons,
-  mockDeleteAccount,
-  mockFavorites,
-  mockLogout,
-  mockMe,
-  mockRefresh,
-  mockRewards,
-  mockSmsSend,
-  mockSmsVerify,
-  mockSocialLogin,
-  mockStoreLogin,
-} from "@/api/mock/authMock";
+import { apiRequest } from "@/api/apiClient";
 import type {
   AuthTokens,
   AuthUser,
@@ -25,34 +13,39 @@ import type {
   StoreSession,
 } from "@/types/auth.types";
 
-/**
- * 인증 도메인 API 파사드.
- * 현재는 Mock 구현(src/api/mock/authMock.ts)에 위임한다.
- * 실제 백엔드 연동 시 각 함수 본문만 apiClient의 apiRequest(...) 호출로 교체하면 되도록
- * 요청/응답 타입을 PRD 6장 API 명세에 맞춰 최종 형태로 정의해두었다.
- */
+type LoginResult = { user: AuthUser; tokens: AuthTokens };
+
+/** 인증·회원 도메인 API 파사드. 백엔드 AuthController(/auth/**), MemberController(/members/**)를 호출한다. */
 export const authApi = {
-  socialLogin: (request: SocialLoginRequest): Promise<{ user: AuthUser; tokens: AuthTokens }> =>
-    mockSocialLogin(request),
+  socialLogin: (request: SocialLoginRequest): Promise<LoginResult> =>
+    apiRequest<LoginResult, SocialLoginRequest>("/auth/social-login", { method: "POST", body: request, skipAuth: true }),
 
-  sendSms: (request: SmsSendRequest): Promise<{ success: true }> => mockSmsSend(request),
+  sendSms: (request: SmsSendRequest): Promise<{ success: true }> =>
+    apiRequest<{ success: true }, SmsSendRequest>("/auth/sms/send", { method: "POST", body: request, skipAuth: true }),
 
-  verifySms: (request: SmsVerifyRequest): Promise<{ user: AuthUser; tokens: AuthTokens }> =>
-    mockSmsVerify(request),
+  verifySms: (request: SmsVerifyRequest): Promise<LoginResult> =>
+    apiRequest<LoginResult, SmsVerifyRequest>("/auth/sms/verify", { method: "POST", body: request, skipAuth: true }),
 
-  refresh: (): Promise<{ accessToken: string }> => mockRefresh(),
+  /** 보통은 apiClient가 401에서 자동으로 부른다. 리프레시 토큰은 body로 보낸다(백엔드 RefreshTokenRequest). */
+  refresh: (refreshToken: string): Promise<{ accessToken: string }> =>
+    apiRequest<{ accessToken: string }, { refreshToken: string }>("/auth/refresh", {
+      method: "POST",
+      body: { refreshToken },
+      skipAuth: true,
+    }),
 
-  logout: (): Promise<void> => mockLogout(),
+  logout: (): Promise<void> => apiRequest<void>("/auth/logout", { method: "POST" }),
 
-  storeLogin: (request: StoreLoginRequest): Promise<StoreSession> => mockStoreLogin(request),
+  storeLogin: (request: StoreLoginRequest): Promise<StoreSession> =>
+    apiRequest<StoreSession, StoreLoginRequest>("/auth/store-login", { method: "POST", body: request, skipAuth: true }),
 
-  me: (): Promise<MeResponse> => mockMe(),
+  me: (): Promise<MeResponse> => apiRequest<MeResponse>("/members/me"),
 
-  rewards: (): Promise<RewardsSummary> => mockRewards(),
+  rewards: (): Promise<RewardsSummary> => apiRequest<RewardsSummary>("/members/rewards"),
 
-  favorites: (): Promise<FavoriteStore[]> => mockFavorites(),
+  favorites: (): Promise<FavoriteStore[]> => apiRequest<FavoriteStore[]>("/members/favorites"),
 
-  deleteAccount: (): Promise<void> => mockDeleteAccount(),
+  deleteAccount: (): Promise<void> => apiRequest<void>("/members/me", { method: "DELETE" }),
 
-  coupons: (): Promise<Coupon[]> => mockCoupons(),
+  coupons: (): Promise<Coupon[]> => apiRequest<Coupon[]>("/members/coupons"),
 };

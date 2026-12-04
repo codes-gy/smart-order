@@ -7,14 +7,17 @@ import { useAuthStore } from "@/stores/authStore";
 import { ApiError } from "@/types/common.types";
 import type { SocialProvider } from "@/types/auth.types";
 
-/** Kakao/Apple 소셜 로그인 버튼용 훅. 실제 SDK 연동 전까지는 mock accessToken을 전달한다 */
+/**
+ * Kakao/Apple 소셜 로그인 버튼용 훅. 백엔드(/auth/social-login)는 토큰을 카카오·애플 서버에 검증하므로,
+ * SDK 연동 전인 지금은 자리표시 토큰이라 401로 실패한다(README 알려진 한계). 로그인은 SMS 인증을 쓴다.
+ */
 export function useSocialLogin() {
   const router = useRouter();
   const setSession = useAuthStore((state) => state.setSession);
 
   const mutation = useMutation({
     mutationFn: (provider: SocialProvider) =>
-      authApi.socialLogin({ provider, accessToken: `mock-oauth-token-${provider}` }),
+      authApi.socialLogin({ provider, accessToken: `sdk-not-integrated-${provider}` }),
     onSuccess: ({ user, tokens }) => {
       setSession(user, tokens);
       router.push("/");

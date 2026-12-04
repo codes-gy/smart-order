@@ -37,3 +37,7 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      # 단위 테스트(계약 매퍼·SSE 파서·apiClient·JSON-LD). 실제 백엔드가 필요한 src/e2e는 환경변수가 없으면 건너뛴다.
+      - name: Test
+        run: npm test
