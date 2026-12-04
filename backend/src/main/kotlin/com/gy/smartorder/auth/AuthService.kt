@@ -220,7 +220,7 @@ class AuthService(
     }
 
     // 매장 POS/태블릿 로그인. Member 인증과 완전히 분리된 별도 principal(StoreAccount) — 회원가입 플로우 없이
-    // 계정은 사전 프로비저닝된다고 가정한다(현재 이 계정을 만드는 API 자체가 없음, PROGRESS.md 참고).
+    // 계정은 ADMIN 전용 POST /stores가 매장 생성과 함께 발급한다(StoreService.createStore).
     fun storeLogin(request: AuthDto.StoreLoginRequest): AuthDto.StoreSessionResponse {
         val storeAccount = storeAccountRepository.findByStoreCode(request.storeCode)
             ?: throw UnauthorizedException("INVALID_CREDENTIALS", "매장 코드 또는 비밀번호가 올바르지 않습니다.")
