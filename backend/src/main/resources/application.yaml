@@ -19,6 +19,11 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
 
+# 주문 상태 SSE 이벤트 전달 방식: redis(여러 서버에 Redis Pub/Sub으로 전달, 기본) | local(이 서버 구독자에게만)
+order:
+  events:
+    relay: ${ORDER_EVENTS_RELAY:redis}
+
 # JWT 설정
 jwt:
   secret: ${JWT_SECRET}

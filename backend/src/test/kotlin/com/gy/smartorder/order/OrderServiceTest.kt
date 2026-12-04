@@ -1,5 +1,6 @@
 package com.gy.smartorder.order
 
+import org.springframework.context.ApplicationEventPublisher
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.category.Category
@@ -45,7 +46,10 @@ class OrderServiceTest {
         orderEventPublisher = mock(OrderEventPublisher::class.java)
         couponService = mock(CouponService::class.java)
         memberService = mock(MemberService::class.java)
-        orderService = OrderService(orderRepository, storeRepository, menuRepository, orderEventPublisher, couponService, memberService)
+        orderService = OrderService(
+            orderRepository, storeRepository, menuRepository, orderEventPublisher, couponService, memberService,
+            mock(ApplicationEventPublisher::class.java),
+        )
     }
 
     private fun store() = Store(

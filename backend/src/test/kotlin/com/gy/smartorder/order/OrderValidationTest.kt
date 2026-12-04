@@ -1,5 +1,6 @@
 package com.gy.smartorder.order
 
+import org.springframework.context.ApplicationEventPublisher
 import com.gy.smartorder.category.Category
 import com.gy.smartorder.common.exception.ApiException
 import com.gy.smartorder.common.exception.BadRequestException
@@ -48,7 +49,7 @@ class OrderValidationTest {
         memberService = mock(MemberService::class.java)
         orderService = OrderService(
             orderRepository, storeRepository, menuRepository,
-            mock(OrderEventPublisher::class.java), couponService, memberService,
+            mock(OrderEventPublisher::class.java), couponService, memberService, mock(ApplicationEventPublisher::class.java),
         )
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
     }

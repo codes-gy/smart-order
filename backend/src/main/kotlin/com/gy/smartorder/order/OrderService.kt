@@ -1,5 +1,6 @@
 package com.gy.smartorder.order
 
+import org.springframework.context.ApplicationEventPublisher
 import com.gy.smartorder.menu.MenuOptionType
 import com.gy.smartorder.store.Store
 import com.gy.smartorder.store.StoreStatus
@@ -28,6 +29,7 @@ class OrderService(
     private val orderEventPublisher: OrderEventPublisher,
     private val couponService: CouponService,
     private val memberService: MemberService,
+    private val applicationEventPublisher: ApplicationEventPublisher,
 )
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
@@ -163,7 +165,8 @@ class OrderService(
         }
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
         orderRepository.flush()
-        orderEventPublisher.publish(orderId, OrderDto.OrderTrackingEvent.from(order))
+        // 구독자에게 바로 보내지 않고 이벤트만 남긴다 — OrderStatusChangedListener가 커밋 뒤에 보낸다.
+        applicationEventPublisher.publishEvent(OrderStatusChangedEvent(orderId, OrderDto.OrderTrackingEvent.from(order)))
         return OrderDto.OrderResponse.from(order)
     }
 

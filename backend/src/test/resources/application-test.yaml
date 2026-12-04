@@ -24,6 +24,11 @@ spring:
       host: localhost
       port: 6379
 
+# 테스트는 Redis 없이 돈다 — SSE 이벤트를 이 컨텍스트 구독자에게만 전달한다.
+order:
+  events:
+    relay: local
+
 jwt:
   secret: test-jwt-secret-test-jwt-secret-test-jwt-secret
   access-token-expiration: 3600000
