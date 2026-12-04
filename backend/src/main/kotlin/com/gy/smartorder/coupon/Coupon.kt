@@ -54,12 +54,4 @@ class Coupon(
 
     val isExpired: Boolean
         get() = expiresAt.isBefore(LocalDateTime.now())
-
-    fun markUsed() {
-        usedAt = LocalDateTime.now()
-    }
-
-    fun markUnused() {
-        usedAt = null
-    }
 }
