@@ -88,6 +88,12 @@ class SecurityConfig(
                 authorize(HttpMethod.PATCH, "/orders/*/status", hasRole("STORE_ADMIN"))
                 authorize(HttpMethod.GET, "/orders/store/**", hasRole("STORE_ADMIN"))
 
+                // principal을 memberId로 쓰는 회원 전용 API는 회원 토큰(USER/ADMIN)만 허용.
+                // STORE_ADMIN 토큰의 subject는 storeId라, 막지 않으면 같은 번호의 회원으로 동작해 버린다.
+                authorize("/members/**", hasAnyRole("USER", "ADMIN"))
+                authorize(HttpMethod.POST, "/orders", hasAnyRole("USER", "ADMIN"))
+                authorize("/payments/**", hasAnyRole("USER", "ADMIN"))
+
                 authorize(anyRequest, authenticated)
             }
             addFilterBefore<UsernamePasswordAuthenticationFilter>(jwtAuthenticationFilter)
