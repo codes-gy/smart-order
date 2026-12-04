@@ -1,7 +1,7 @@
 package com.gy.smartorder.store
 
 import com.gy.smartorder.common.CursorUtils
-import com.gy.smartorder.common.GeoUtils
+import com.gy.smartorder.common.StoreCursor
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
@@ -65,22 +65,28 @@ class StoreService(
     /**
      * 사용자 좌표(lat/lng) 기준 거리순 정렬 + 커서 페이징 매장 목록.
      *
-     * 지금은 전체 매장을 메모리로 읽어와 거리를 계산·정렬한다(프론트 mock인 `mockFetchStores`와
-     * 동일한 접근). 매장 수가 커지면 DB 레벨 bounding-box 필터 + ORDER BY로 옮겨야 한다.
+     * DB가 거리를 계산·정렬하고 (거리, id) keyset 커서 뒤에서부터 pageSize+1행만 읽는다 — 전체 매장을
+     * 메모리로 올리지 않고, 페이지 사이에 매장이 추가·삭제돼도 중복·누락이 생기지 않는다.
+     * 한계: 거리는 계산식이라 인덱스를 못 타서 DB는 여전히 매 요청 store 전체를 훑어 정렬한다
+     * (README "알려진 한계" 참고 — 매장 수가 커지면 PostGIS KNN 인덱스나 반경 필터가 필요).
      */
     fun getStores(lat: Double, lng: Double, cursor: String?, limit: Int): StoreDto.StoreListResponse {
         val pageSize = limit.coerceIn(1, MAX_PAGE_SIZE)
-        val offset = CursorUtils.decodeOffset(cursor)
+        val after = CursorUtils.decode(cursor)
 
-        val sorted = storeRepository.findAll()
-            .map { store -> store to GeoUtils.haversineMeters(lat, lng, store.latitude, store.longitude) }
-            .sortedBy { (_, distance) -> distance }
+        // 다음 페이지가 있는지 알기 위해 한 행 더 읽는다.
+        val rows = if (after == null) {
+            storeRepository.findNearestFirstPage(lat, lng, pageSize + 1)
+        } else {
+            storeRepository.findNearestAfter(lat, lng, after.lastDistance, after.lastId, pageSize + 1)
+        }.map { row -> (row[0] as Number).toLong() to (row[1] as Number).toDouble() }
 
-        val page = sorted.drop(offset).take(pageSize)
-        val nextOffset = offset + pageSize
-        val hasNext = nextOffset < sorted.size
+        val hasNext = rows.size > pageSize
+        val pageRows = rows.take(pageSize)
+        val storesById = storeRepository.findAllById(pageRows.map { (id, _) -> id }).associateBy { it.id }
 
-        val result = page.map { (store, distance) ->
+        val result = pageRows.mapNotNull { (id, distance) ->
+            val store = storesById[id] ?: return@mapNotNull null // 두 쿼리 사이에 삭제된 매장
             StoreDto.StoreSummaryResponse(
                 id = store.id.toString(),
                 name = store.name,
@@ -93,10 +99,11 @@ class StoreService(
             )
         }
 
+        val last = pageRows.lastOrNull()
         return StoreDto.StoreListResponse(
             result = result,
             meta = StoreDto.PageMetaDto(
-                nextCursor = if (hasNext) CursorUtils.encode(nextOffset) else null,
+                nextCursor = if (hasNext && last != null) CursorUtils.encode(StoreCursor(last.second, last.first)) else null,
                 hasNext = hasNext,
             ),
         )
