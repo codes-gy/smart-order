@@ -14,7 +14,6 @@ import com.gy.smartorder.menu.MenuRepository
 import com.gy.smartorder.store.StoreRepository
 import com.gy.smartorder.coupon.CouponService
 import com.gy.smartorder.member.MemberService
-import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -39,23 +38,19 @@ class OrderService(
         return OrderDto.OrderValidateResponse(isValid = issues.isEmpty(), issues = issues)
     }
 
+    /**
+     * 주문을 한 트랜잭션으로 만든다(쿠폰·스탬프 사용 포함). 같은 멱등성 키의 동시 요청과 경합해 실패하면
+     * 예외를 그대로 던지고 트랜잭션은 롤백된다 — 이미 만들어진 주문을 찾아 돌려주는 일은 트랜잭션 밖의
+     * [OrderCreationService]가 한다(실패한 트랜잭션·세션 안에서 다시 조회하면 Hibernate 세션이 깨져 500이 난다).
+     */
     @Transactional
     fun createOrder(
         req: OrderDto.OrderCreateRequest,
-        idempotencyKeyHeader: String?,
+        idempotencyKey: String,
         memberId: Long,
     ): OrderDto.OrderCreateResponse {
-        val idempotencyKey = idempotencyKeyHeader?.takeIf { it.isNotBlank() }
-            ?: req.idempotencyKey?.takeIf { it.isNotBlank() }
-            ?: throw BadRequestException(
-                "IDEMPOTENCY_KEY_REQUIRED",
-                "멱등성 키(X-Idempotency-Key)가 필요합니다.",
-            )
-
         // 같은 키로 이미 만들어진 주문이 있으면 새로 만들지 않고 그대로 재반환한다 (진짜 멱등 동작).
-        orderRepository.findByIdempotencyKey(idempotencyKey)?.let { existing ->
-            return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
-        }
+        findByIdempotencyKey(idempotencyKey, memberId)?.let { return it }
 
         val store = findOpenStoreOrThrow(req.storeId!!)
 
@@ -94,30 +89,32 @@ class OrderService(
         }
 
         val itemsAmount = order.orderItems.sumOf { it.totalPrice }
-        val (couponDiscount, stampDiscount) = try {
-            val coupon = req.couponId?.let { couponService.redeem(memberId, it) } ?: 0
-            val stamp = if (req.useStamp) memberService.redeemStamp(memberId) else 0
-            coupon to stamp
-        } catch (ex: ConflictException) {
-            // 동일 idempotencyKey로 정확히 동시에 들어온 재요청이 먼저 쿠폰/스탬프를 소비하고 주문까지
-            // 커밋했을 수 있다. 그 경우 COUPON_ALREADY_USED/STAMP_NOT_ENOUGH로 에러를 내는 대신,
-            // 방금 만들어진 그 주문을 멱등하게 반환한다.
-            orderRepository.findByIdempotencyKey(idempotencyKey)?.let { existing ->
-                return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
-            }
-            throw ex
-        }
+        // 같은 키의 동시 요청이 먼저 쿠폰/스탬프를 썼다면 여기서 ConflictException, 주문 저장에서
+        // 유니크 제약(DataIntegrityViolationException)이 난다. 둘 다 OrderCreationService가 처리한다.
+        val couponDiscount = req.couponId?.let { couponService.redeem(memberId, it) } ?: 0
+        val stampDiscount = if (req.useStamp) memberService.redeemStamp(memberId) else 0
         order.totalPrice = (itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0)
 
-        val savedOrder = try {
-            orderRepository.save(order)
-        } catch (ex: DataIntegrityViolationException) {
-            // 동시에 같은 idempotencyKey로 요청이 들어온 경쟁 상태: 새로 만들지 않고 기존 주문을 찾아 반환한다.
-            orderRepository.findByIdempotencyKey(idempotencyKey) ?: throw ex
-        }
+        val savedOrder = orderRepository.save(order)
 
         return OrderDto.OrderCreateResponse(orderId = savedOrder.id.toString(), totalAmount = savedOrder.totalPrice)
     }
+
+    /**
+     * 멱등성 키로 이미 만들어진 주문을 찾는다. 키는 전역 유니크라, 다른 회원이 같은 키로 만든 주문이면
+     * 그 주문을 돌려주지 않고 409로 막는다(남의 주문 번호·금액 노출 방지).
+     */
+    fun findByIdempotencyKey(idempotencyKey: String, memberId: Long): OrderDto.OrderCreateResponse? {
+        val existing = orderRepository.findByIdempotencyKey(idempotencyKey) ?: return null
+        if (existing.memberId != memberId) {
+            throw ConflictException("IDEMPOTENCY_KEY_CONFLICT", "이미 다른 주문에 쓰인 멱등성 키예요. 새 키로 다시 시도해 주세요.")
+        }
+        return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
+    }
+
+    /** 회원 본인의 주문 내역(최신순). 프론트 `OrderHistoryItem[]`과 같은 모양이다 (F-04). */
+    fun getMyOrders(memberId: Long): List<OrderDto.OrderSummaryResponse> =
+        orderRepository.findByMemberIdOrderByCreatedAtDesc(memberId).map { OrderDto.OrderSummaryResponse.from(it) }
 
     /**
      * @param principalId 요청자 식별자 — Member 토큰이면 memberId, STORE_ADMIN 토큰이면 storeId

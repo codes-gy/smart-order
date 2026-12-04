@@ -60,6 +60,8 @@ class SecurityConfig(
 
                 // 매장 목록/상세 조회(PRD B)는 로그인 전 고객도 매장을 둘러볼 수 있어야 해서 공개.
                 authorize(HttpMethod.GET, "/stores/**", permitAll)
+                // 메뉴 조회도 매장 상세 화면(로그인 전)에서 쓰므로 공개. 변경(POST/PUT/PATCH/DELETE)은 아래에서 STORE_ADMIN만.
+                authorize(HttpMethod.GET, "/menus/**", permitAll)
 
                 // 매장 생성은 STORE_ADMIN 계정(storeCode/비밀번호)까지 함께 발급하므로 플랫폼 관리자(ADMIN)만 허용.
                 // 규칙이 없으면 anyRequest authenticated에 걸려 SMS 게스트 회원도 매장·관리자 계정을 만들 수 있었다.
@@ -95,6 +97,7 @@ class SecurityConfig(
                 // STORE_ADMIN 토큰의 subject는 storeId라, 막지 않으면 같은 번호의 회원으로 동작해 버린다.
                 authorize("/members/**", hasAnyRole("USER", "ADMIN"))
                 authorize(HttpMethod.POST, "/orders", hasAnyRole("USER", "ADMIN"))
+                authorize(HttpMethod.GET, "/orders/me", hasAnyRole("USER", "ADMIN"))
                 authorize("/payments/**", hasAnyRole("USER", "ADMIN"))
 
                 authorize(anyRequest, authenticated)

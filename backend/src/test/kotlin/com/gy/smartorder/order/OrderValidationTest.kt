@@ -97,7 +97,7 @@ class OrderValidationTest {
         val store = store(1L)
         givenStoreAndMenu(store, menu(store))
 
-        val res = orderService.createOrder(request(choices = listOf(101L, 201L, 202L)), null, memberId = 7L)
+        val res = orderService.createOrder(request(choices = listOf(101L, 201L, 202L)), "idem-validation", memberId = 7L)
 
         assertThat(res.totalAmount).isEqualTo(4000 + 500 + 500 + 1000)
     }
@@ -108,7 +108,7 @@ class OrderValidationTest {
         val otherStoreMenu = menu(store(2L), id = 9L)
         givenStoreAndMenu(store, otherStoreMenu)
 
-        assertThatThrownBy { orderService.createOrder(request(menuId = 9L), null, memberId = 7L) }
+        assertThatThrownBy { orderService.createOrder(request(menuId = 9L), "idem-validation", memberId = 7L) }
             .isInstanceOf(ConflictException::class.java)
             .hasFieldOrPropertyWithValue("code", "ORDER_VALIDATION_FAILED")
         verify(orderRepository, never()).save(any(Order::class.java))
@@ -120,7 +120,7 @@ class OrderValidationTest {
             val store = store(1L, status)
             givenStoreAndMenu(store, menu(store))
 
-            assertThatThrownBy { orderService.createOrder(request(), null, memberId = 7L) }
+            assertThatThrownBy { orderService.createOrder(request(), "idem-validation", memberId = 7L) }
                 .isInstanceOf(ConflictException::class.java)
                 .hasFieldOrPropertyWithValue("code", "STORE_NOT_OPEN")
         }
@@ -132,7 +132,7 @@ class OrderValidationTest {
         val store = store(1L)
         givenStoreAndMenu(store, menu(store, status = MenuStatus.HIDDEN))
 
-        assertThatThrownBy { orderService.createOrder(request(), null, memberId = 7L) }
+        assertThatThrownBy { orderService.createOrder(request(), "idem-validation", memberId = 7L) }
             .isInstanceOf(ConflictException::class.java)
             .hasFieldOrPropertyWithValue("code", "ORDER_VALIDATION_FAILED")
         verify(orderRepository, never()).save(any(Order::class.java))
@@ -143,7 +143,7 @@ class OrderValidationTest {
         val store = store(1L)
         givenStoreAndMenu(store, menu(store))
 
-        assertThatThrownBy { orderService.createOrder(request(choices = emptyList()), null, memberId = 7L) }
+        assertThatThrownBy { orderService.createOrder(request(choices = emptyList()), "idem-validation", memberId = 7L) }
             .isInstanceOf(BadRequestException::class.java)
             .hasFieldOrPropertyWithValue("code", "INVALID_OPTIONS")
     }
@@ -153,7 +153,7 @@ class OrderValidationTest {
         val store = store(1L)
         givenStoreAndMenu(store, menu(store))
 
-        assertThatThrownBy { orderService.createOrder(request(choices = listOf(101L, 102L)), null, memberId = 7L) }
+        assertThatThrownBy { orderService.createOrder(request(choices = listOf(101L, 102L)), "idem-validation", memberId = 7L) }
             .isInstanceOf(BadRequestException::class.java)
             .hasFieldOrPropertyWithValue("code", "INVALID_OPTIONS")
     }
@@ -164,7 +164,7 @@ class OrderValidationTest {
         givenStoreAndMenu(store, menu(store))
 
         listOf(listOf(101L, 999L), listOf(101L, 201L, 201L)).forEach { choices ->
-            assertThatThrownBy { orderService.createOrder(request(choices = choices), null, memberId = 7L) }
+            assertThatThrownBy { orderService.createOrder(request(choices = choices), "idem-validation", memberId = 7L) }
                 .isInstanceOf(BadRequestException::class.java)
                 .hasFieldOrPropertyWithValue("code", "INVALID_OPTIONS")
         }

@@ -90,7 +90,7 @@ class OrderServiceTest {
         given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(4000)
         verify(couponService, never()).redeem(anyLong(), anyLong())
@@ -105,7 +105,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L)).willReturn(1000)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(3000)
         verify(couponService).redeem(1L, 10L)
@@ -120,7 +120,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L)).willReturn(2000)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(0)
     }
@@ -133,7 +133,7 @@ class OrderServiceTest {
         given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
         given(couponService.redeem(1L, 999L)).willThrow(NotFoundException("COUPON_NOT_FOUND", "해당 쿠폰을 찾을 수 없습니다."))
 
-        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 999L), null, memberId = 1L) }
+        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 999L), "idem-key-1", memberId = 1L) }
             .isInstanceOf(NotFoundException::class.java)
         verify(orderRepository, never()).save(any(Order::class.java))
     }
@@ -147,61 +147,10 @@ class OrderServiceTest {
         given(memberService.redeemStamp(1L)).willReturn(4500)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(useStamp = true), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(useStamp = true), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(0)
         verify(memberService).redeemStamp(1L)
-    }
-
-    @Test
-    fun `동일 idempotencyKey의 동시 요청이 먼저 스탬프를 소비하고 주문을 완료했다면 그 주문을 멱등하게 반환한다`() {
-        val store = store()
-        val concurrentlyCreatedOrder = Order(
-            id = 43L,
-            store = store,
-            memberId = 1L,
-            totalPrice = 0,
-            packagingType = PackagingType.TAKE_OUT,
-            idempotencyKey = "idem-key-1",
-        )
-        given(orderRepository.findByIdempotencyKey("idem-key-1"))
-            .willReturn(null, concurrentlyCreatedOrder)
-        given(storeRepository.findById(1L)).willReturn(java.util.Optional.of(store))
-        given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
-        given(memberService.redeemStamp(1L))
-            .willThrow(ConflictException("STAMP_NOT_ENOUGH", "스탬프가 아직 다 모이지 않았어요."))
-
-        val response = orderService.createOrder(createRequest(useStamp = true), null, memberId = 1L)
-
-        assertThat(response.orderId).isEqualTo("43")
-        verify(orderRepository, never()).save(any(Order::class.java))
-    }
-
-    @Test
-    fun `동일 idempotencyKey의 동시 요청이 먼저 쿠폰을 소비하고 주문을 완료했다면 그 주문을 멱등하게 반환한다`() {
-        val store = store()
-        val concurrentlyCreatedOrder = Order(
-            id = 42L,
-            store = store,
-            memberId = 1L,
-            totalPrice = 3000,
-            packagingType = PackagingType.TAKE_OUT,
-            idempotencyKey = "idem-key-1",
-        )
-        // 첫 조회(멱등성 체크)에는 아직 없다가, 쿠폰 redeem이 COUPON_ALREADY_USED로 실패한 뒤 재조회하면
-        // 동시 요청이 그새 커밋한 주문이 보이는 상황을 재현한다.
-        given(orderRepository.findByIdempotencyKey("idem-key-1"))
-            .willReturn(null, concurrentlyCreatedOrder)
-        given(storeRepository.findById(1L)).willReturn(java.util.Optional.of(store))
-        given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
-        given(couponService.redeem(1L, 10L))
-            .willThrow(ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요."))
-
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
-
-        assertThat(response.orderId).isEqualTo("42")
-        assertThat(response.totalAmount).isEqualTo(3000)
-        verify(orderRepository, never()).save(any(Order::class.java))
     }
 
     @Test
@@ -213,7 +162,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L))
             .willThrow(ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요."))
 
-        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L) }
+        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L) }
             .isInstanceOf(ConflictException::class.java)
         verify(orderRepository, never()).save(any(Order::class.java))
     }

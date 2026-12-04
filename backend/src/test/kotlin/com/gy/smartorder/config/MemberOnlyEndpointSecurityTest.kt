@@ -7,6 +7,7 @@ import com.gy.smartorder.config.security.SecurityConfig
 import com.gy.smartorder.member.MemberController
 import com.gy.smartorder.member.MemberService
 import com.gy.smartorder.order.OrderController
+import com.gy.smartorder.order.OrderCreationService
 import com.gy.smartorder.order.OrderService
 import com.gy.smartorder.payment.PaymentController
 import com.gy.smartorder.payment.PaymentService
@@ -42,6 +43,9 @@ class MemberOnlyEndpointSecurityTest(
 
     @MockitoBean
     private lateinit var orderService: OrderService
+
+    @MockitoBean
+    private lateinit var orderCreationService: OrderCreationService
 
     @MockitoBean
     private lateinit var paymentService: PaymentService
@@ -86,6 +90,7 @@ class MemberOnlyEndpointSecurityTest(
                 .content("""{"storeId":1,"items":[{"menuId":1,"quantity":1}],"packagingType":"TAKE_OUT","useStamp":true}"""),
         ).andExpect(status().isForbidden)
         verifyNoInteractions(orderService)
+        verifyNoInteractions(orderCreationService)
     }
 
     @Test
