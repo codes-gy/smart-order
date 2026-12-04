@@ -24,7 +24,7 @@ class StoreService(
     fun createStore(req: StoreDto.StoreCreateRequest): StoreDto.StoreResponse {
 
         if(storeRepository.existsByBusinessNumber(req.businessNumber)) {
-            throw IllegalArgumentException("이미 등록된 사업자번호입니다.")
+            throw ConflictException("DUPLICATE_BUSINESS_NUMBER", "이미 등록된 사업자번호입니다.")
         }
         if (storeAccountRepository.findByStoreCode(req.storeCode) != null) {
             throw ConflictException("STORE_CODE_ALREADY_EXISTS", "이미 사용 중인 매장 코드입니다.")

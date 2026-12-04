@@ -2,6 +2,7 @@ package com.gy.smartorder.menu
 
 import com.gy.smartorder.category.Category
 import com.gy.smartorder.category.CategoryRepository
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.store.Store
@@ -10,6 +11,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
 import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -71,6 +73,18 @@ class MenuServiceTest {
         name = "아메리카노(HOT)",
         price = 4500,
     )
+
+    @Test
+    fun `이미 존재하는 메뉴명이면 409 ConflictException을 던진다`() {
+        given(categoryRepository.findById(1L)).willReturn(Optional.of(category()))
+        given(menuRepository.existsByCategoryIdAndName(1L, "아메리카노")).willReturn(true)
+
+        assertThatThrownBy { menuService.createMenu(ownerStoreId, createReq()) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_MENU_NAME")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
+        verify(menuRepository, never()).save(any(Menu::class.java))
+    }
 
     @Test
     fun `메뉴를 생성한다`() {

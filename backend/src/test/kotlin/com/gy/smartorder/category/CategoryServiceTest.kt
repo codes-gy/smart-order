@@ -1,5 +1,6 @@
 package com.gy.smartorder.category
 
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.store.Store
@@ -9,6 +10,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
 import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -86,13 +88,15 @@ class CategoryServiceTest {
     }
 
     @Test
-    fun `이미 존재하는 카테고리명이면 IllegalArgumentException을 던진다`() {
+    fun `이미 존재하는 카테고리명이면 409 ConflictException을 던진다`() {
         given(storeRepository.findById(1L)).willReturn(Optional.of(store()))
         given(categoryRepository.existsByStoreIdAndName(1L, "커피")).willReturn(true)
 
         assertThatThrownBy {
             categoryService.createCategory(ownerStoreId, 1L, CategoryDto.CategoryCreateRequest(name = "커피", order = 0))
-        }.isInstanceOf(IllegalArgumentException::class.java)
+        }.isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_CATEGORY_NAME")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
         verify(categoryRepository, never()).save(any(Category::class.java))
     }
 

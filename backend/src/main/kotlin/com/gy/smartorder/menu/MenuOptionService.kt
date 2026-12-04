@@ -1,5 +1,6 @@
 package com.gy.smartorder.menu
 
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
@@ -22,7 +23,7 @@ class MenuOptionService(
         val type = parseOptionType(req.type)
 
         if (menuOptionGroupRepository.existsByMenuIdAndName(menuId, req.name)) {
-            throw IllegalArgumentException("해당 메뉴에 이미 동일한 옵션 그룹명이 존재합니다.")
+            throw ConflictException("DUPLICATE_OPTION_GROUP_NAME", "해당 메뉴에 이미 동일한 옵션 그룹명이 존재합니다.")
         }
 
         val group = MenuOptionGroup(
@@ -62,7 +63,7 @@ class MenuOptionService(
         requireOwnStore(authenticatedStoreId, group.menu.category.store.id)
 
         if (menuOptionChoiceRepository.existsByOptionGroupIdAndLabel(groupId, req.label)) {
-            throw IllegalArgumentException("해당 옵션 그룹에 이미 동일한 선택지명이 존재합니다.")
+            throw ConflictException("DUPLICATE_OPTION_CHOICE_LABEL", "해당 옵션 그룹에 이미 동일한 선택지명이 존재합니다.")
         }
 
         val choice = MenuOptionChoice(

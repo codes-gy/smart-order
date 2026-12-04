@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
@@ -79,6 +80,28 @@ class StoreServiceTest @Autowired constructor(
         assertThat(storeRepository.findById(created.id)).isPresent
         assertThat(storeRepository.findById(created.id).get().name).isEqualTo("선릉점")
         assertThat(storeAccountRepository.findByStoreCode(req.storeCode)?.storeId).isEqualTo(created.id)
+    }
+
+    @Test
+    fun `이미 등록된 사업자번호로 생성하면 409 ConflictException을 던진다`() {
+        fun req(storeCode: String) = StoreDto.StoreCreateRequest(
+            name = "선릉점",
+            address = "서울특별시 강남구 선릉로 1",
+            phone = "02-1111-2222",
+            businessNumber = "999-88-70001",
+            latitude = 37.5044,
+            longitude = 127.0490,
+            openTime = LocalTime.of(7, 0),
+            closeTime = LocalTime.of(22, 0),
+            storeCode = storeCode,
+            storeAccountPassword = "password123",
+        )
+        storeService.createStore(req("STORE-${storeCodeSeq.getAndIncrement()}"))
+
+        assertThatThrownBy { storeService.createStore(req("STORE-${storeCodeSeq.getAndIncrement()}")) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_BUSINESS_NUMBER")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
     }
 
     @Test
