@@ -180,7 +180,7 @@ class OrderServiceTest {
     @Test
     fun `주문이 PICKED_UP 상태로 바뀌면 스탬프를 1개 적립한다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.READY)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -194,7 +194,7 @@ class OrderServiceTest {
     @Test
     fun `이미 PICKED_UP 상태인 주문을 다시 PICKED_UP으로 갱신해도 중복 적립하지 않는다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -208,7 +208,7 @@ class OrderServiceTest {
     @Test
     fun `PICKED_UP이 아닌 다른 상태로 바뀌면 적립하지 않는다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.ACCEPTED)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -220,7 +220,7 @@ class OrderServiceTest {
     }
 
     private fun updateStatus(order: Order, to: com.gy.smartorder.order.OrderStatus) {
-        given(orderRepository.findById(order.id)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(order.id)).willReturn(order)
         orderService.updateOrderStatus(order.id, OrderDto.OrderStatusUpdateRequest(status = to), principalStoreId = 1L)
     }
 
