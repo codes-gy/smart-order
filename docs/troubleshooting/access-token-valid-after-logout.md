@@ -39,6 +39,6 @@
 | 백엔드 테스트 | 190건(2차 기록) | 210건, 실패 0 (Redis 없이 5건 건너뜀, Redis 7 컨테이너로 0건 건너뜀) |
 
 측정 방법
-- 수정 전: `git worktree add ... improve/phase2` 후 새 통합 테스트 두 파일만 복사 → `SMARTORDER_IT_REDIS_PORT=25601 ./gradlew test --tests '*TokenRevocation*'` → 5건 중 4건 실패(무효화 401 기대 → 200 4건, 503 기대 → 404 1건). 공개 API 테스트 1건은 처음에 쿼리 파라미터를 빠뜨려 400으로 실패했고, 고친 뒤 수정 전 코드에서도 통과(회귀 방지용)했어요.
+- 수정 전: `git worktree add ... improve/phase2` 후 새 통합 테스트 두 파일만 복사 → `SMARTORDER_IT_REDIS_PORT=25601 ./gradlew test --tests '*TokenRevocation*'` → 5건 중 4건 실패(로그아웃·탈퇴 401 기대 → 200 2건, Redis 불가 503 기대 → 404 1건, 공개 API 1건은 처음에 쿼리 파라미터를 빠뜨려 400). 공개 API 테스트는 고친 뒤 수정 전 코드에서도 통과(회귀 방지용)했어요. 측정 테스트 1건은 단정이 없어요.
 - 수정 후: `./gradlew cleanTest test`(210건, 건너뜀 5), `SMARTORDER_IT_REDIS_PORT=25601 ./gradlew cleanTest test`(210건, 건너뜀 0). `build/test-results/test/*.xml` 집계. 프론트 `npm test` 16건 통과(e2e 1건 건너뜀), `npm run lint` 통과.
 - 환경: 개발 PC 1대(AMD Ryzen 5 7600, Windows 11, Docker Desktop 29.8.0), `redis:7-alpine`.
