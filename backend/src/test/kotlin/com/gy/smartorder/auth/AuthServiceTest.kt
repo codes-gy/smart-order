@@ -2,6 +2,7 @@ package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtTokenProvider
 import com.gy.smartorder.member.Member
@@ -268,6 +269,81 @@ class AuthServiceTest {
 
         verify(memberRepository, never()).save(any(Member::class.java))
         verify(couponService, never()).issueWelcomeCoupon(anyLong())
+    }
+
+    @Test
+    fun `SMS 인증번호가 틀리면 INVALID_OTP이고 번호별 시도 횟수를 코드 유효시간 동안 센다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "0000")
+        given(valueOperations.increment("sms:auth:attempts:010-1234-5678")).willReturn(1L)
+        given(valueOperations.get("sms:auth:010-1234-5678")).willReturn("1234")
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(BadRequestException::class.java)
+            .hasFieldOrPropertyWithValue("code", "INVALID_OTP")
+
+        verify(redisTemplate).expire("sms:auth:attempts:010-1234-5678", Duration.ofMinutes(3))
+        verify(redisTemplate, never()).delete("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `SMS 인증을 5번 넘게 시도하면 맞는 코드여도 거부하고 인증번호를 지운다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "1234")
+        given(valueOperations.increment("sms:auth:attempts:010-1234-5678")).willReturn(6L)
+        given(valueOperations.get("sms:auth:010-1234-5678")).willReturn("1234")
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+            .hasFieldOrPropertyWithValue("code", "OTP_ATTEMPTS_EXCEEDED")
+
+        verify(redisTemplate).delete("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `같은 IP에서 SMS 인증 요청이 한도를 넘으면 코드를 비교하지 않고 거부한다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "1234")
+        given(valueOperations.increment("sms:verify:ip:1.2.3.4")).willReturn(31L)
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+
+        verify(valueOperations, never()).get("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `같은 번호로 SMS 발송이 한 시간에 5번을 넘으면 거부하고 코드를 새로 만들지 않는다`() {
+        given(valueOperations.increment("sms:send:phone:010-1234-5678")).willReturn(6L)
+
+        assertThatThrownBy { authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+            .hasFieldOrPropertyWithValue("code", "SMS_RATE_LIMITED")
+
+        verify(valueOperations, never()).set(eq("sms:auth:010-1234-5678"), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `같은 IP에서 SMS 발송이 한 시간에 20번을 넘으면 거부한다`() {
+        given(valueOperations.increment("sms:send:phone:010-1234-5678")).willReturn(1L)
+        given(valueOperations.increment("sms:send:ip:1.2.3.4")).willReturn(21L)
+
+        assertThatThrownBy { authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+
+        verify(valueOperations, never()).set(eq("sms:auth:010-1234-5678"), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `SMS를 새로 발송하면 인증번호를 저장하고 이전 시도 횟수를 초기화한다`() {
+        given(valueOperations.increment("sms:send:phone:010-1234-5678")).willReturn(1L)
+        given(valueOperations.increment("sms:send:ip:1.2.3.4")).willReturn(1L)
+
+        authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4")
+
+        verify(valueOperations).set(eq("sms:auth:010-1234-5678"), anyString(), eq(Duration.ofMinutes(3)))
+        verify(redisTemplate).delete("sms:auth:attempts:010-1234-5678")
+        verify(redisTemplate).expire("sms:send:phone:010-1234-5678", Duration.ofHours(1))
     }
 
     @Test

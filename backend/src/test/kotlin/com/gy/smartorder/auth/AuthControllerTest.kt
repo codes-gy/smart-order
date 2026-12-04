@@ -1,6 +1,7 @@
 package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
@@ -177,5 +178,19 @@ class AuthControllerTest(
 
         verify(authService).logout(null)
         verify(authService, org.mockito.Mockito.never()).logout(42L)
+    }
+
+    @Test
+    fun `SMS 발송 한도를 넘으면 429와 ApiErrorBody를 반환한다`() {
+        given(authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "127.0.0.1"))
+            .willThrow(TooManyRequestsException("SMS_RATE_LIMITED", "인증번호 요청이 너무 많아요. 잠시 후 다시 시도해 주세요."))
+
+        mockMvc.perform(
+            post("/auth/sms/send")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"phoneNumber":"010-1234-5678"}"""),
+        )
+            .andExpect(status().isTooManyRequests)
+            .andExpect(jsonPath("$.code").value("SMS_RATE_LIMITED"))
     }
 }
