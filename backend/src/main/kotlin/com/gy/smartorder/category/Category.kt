@@ -21,7 +21,7 @@ import java.time.LocalDateTime
 @Table(
     name = "category",
     indexes = [
-        Index(name = "idx_category_store_order", columnList = "store_id, order")
+        Index(name = "idx_category_store_order", columnList = "store_id, `order`")
     ]
 )
 @EntityListeners(AuditingEntityListener::class)
@@ -37,7 +37,8 @@ class Category (
     @Column(nullable = false, length = 50)
     var name: String,
 
-    @Column(nullable = false)
+    // `order`는 SQL 예약어라 따옴표로 감싸야 한다(Hibernate 백틱 = DB 방언에 맞는 인용 부호). V1__init.sql도 "order"로 만든다.
+    @Column(name = "`order`", nullable = false)
     var order: Int = 0,
 
     @CreatedDate
