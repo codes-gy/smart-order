@@ -1,5 +1,8 @@
 package com.gy.smartorder.order
 
+import com.gy.smartorder.menu.MenuOptionType
+import com.gy.smartorder.store.Store
+import com.gy.smartorder.store.StoreStatus
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
@@ -29,7 +32,8 @@ class OrderService(
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
     fun validateOrder(req: OrderDto.OrderValidateRequest): OrderDto.OrderValidateResponse {
-        val issues = validateItems(req.items)
+        val store = findOpenStoreOrThrow(req.storeId!!)
+        val issues = validateItems(store.id, req.items)
         return OrderDto.OrderValidateResponse(isValid = issues.isEmpty(), issues = issues)
     }
 
@@ -51,11 +55,9 @@ class OrderService(
             return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
         }
 
-        val storeId = req.storeId!!
-        val store = storeRepository.findByIdOrNull(storeId)
-            ?: throw NotFoundException("STORE_NOT_FOUND", "해당 매장을 찾을 수 없습니다. id=$storeId")
+        val store = findOpenStoreOrThrow(req.storeId!!)
 
-        val issues = validateItems(req.items)
+        val issues = validateItems(store.id, req.items)
         if (issues.isNotEmpty()) {
             throw ConflictException(
                 code = "ORDER_VALIDATION_FAILED",
@@ -184,29 +186,47 @@ class OrderService(
         }
     }
 
-    /** 요청한 옵션 choice ID들의 priceDelta 합. 메뉴에 실제로 없는 choice ID는 무시한다. */
+    /** 요청한 옵션 choice ID들의 priceDelta 합. 옵션 구조는 validateItems()에서 이미 검증했다. */
     private fun optionsPriceDelta(menu: Menu, optionChoiceIds: List<Long>): Int =
         menu.optionGroups
             .flatMap { it.choices }
             .filter { choice -> choice.id in optionChoiceIds }
             .sumOf { it.priceDelta }
 
-    private fun validateItems(items: List<OrderDto.OrderItemCreateRequest>): List<OrderDto.OrderIssue> {
+    /**
+     * 매장이 있고 지금 주문을 받는(OPEN) 상태인지 확인한다. 영업 종료(CLOSED)·일시정지(PAUSED) 매장은 409.
+     */
+    private fun findOpenStoreOrThrow(storeId: Long): Store {
+        val store = storeRepository.findByIdOrNull(storeId)
+            ?: throw NotFoundException("STORE_NOT_FOUND", "해당 매장을 찾을 수 없습니다. id=$storeId")
+        if (store.status != StoreStatus.OPEN) {
+            throw ConflictException("STORE_NOT_OPEN", "지금은 주문을 받지 않는 매장이에요.")
+        }
+        return store
+    }
+
+    /**
+     * 메뉴별 판매 가능 여부를 확인해 문제 목록을 돌려준다.
+     * - 없는 메뉴, 다른 매장 메뉴, 숨김(HIDDEN) 메뉴는 "판매하지 않는 메뉴"로, 품절은 SOLD_OUT으로 알린다.
+     * - 옵션 구조(메뉴 소속, 중복, 필수 그룹, 단일 선택)는 화면 상태가 아니라 요청 자체가 잘못된 것이라 400으로 막는다.
+     */
+    private fun validateItems(storeId: Long, items: List<OrderDto.OrderItemCreateRequest>): List<OrderDto.OrderIssue> {
         val issues = mutableListOf<OrderDto.OrderIssue>()
         items.forEach { itemReq ->
             val menuId = itemReq.menuId!!
             val menu = menuRepository.findByIdOrNull(menuId)
-            if (menu == null) {
+            if (menu == null || menu.category.store.id != storeId || menu.status == MenuStatus.HIDDEN) {
                 issues.add(
                     OrderDto.OrderIssue(
                         menuId = menuId.toString(),
-                        menuName = menuId.toString(),
+                        menuName = menu?.name ?: menuId.toString(),
                         reason = OrderDto.OrderIssueReason.SOLD_OUT,
-                        message = "더 이상 판매하지 않는 메뉴예요.",
+                        message = "이 매장에서 판매하지 않는 메뉴예요.",
                     )
                 )
                 return@forEach
             }
+            validateOptionStructure(menu, itemReq.optionChoiceIds)
             if (menu.status == MenuStatus.SOLD_OUT) {
                 issues.add(
                     OrderDto.OrderIssue(
@@ -234,6 +254,31 @@ class OrderService(
             // NOTE: PRICE_CHANGED는 프론트가 라인별 기대 가격을 보내지 않아(현재 계약상) 비교 대상이 없다.
         }
         return issues
+    }
+
+    private fun validateOptionStructure(menu: Menu, optionChoiceIds: List<Long>) {
+        fun invalid(message: String): Nothing = throw BadRequestException("INVALID_OPTIONS", message)
+
+        if (optionChoiceIds.size != optionChoiceIds.toSet().size) {
+            invalid("${menu.name}: 같은 옵션을 두 번 고를 수 없어요.")
+        }
+        val groupByChoiceId = menu.optionGroups
+            .flatMap { group -> group.choices.map { it.id to group } }
+            .toMap()
+        val unknown = optionChoiceIds.filterNot { it in groupByChoiceId }
+        if (unknown.isNotEmpty()) {
+            invalid("${menu.name}: 메뉴에 없는 옵션이에요. id=$unknown")
+        }
+        val selectedCountByGroup = optionChoiceIds.groupingBy { groupByChoiceId.getValue(it).id }.eachCount()
+        menu.optionGroups.forEach { group ->
+            val count = selectedCountByGroup[group.id] ?: 0
+            if (group.required && count == 0) {
+                invalid("${menu.name}: '${group.name}' 옵션을 골라 주세요.")
+            }
+            if (group.type == MenuOptionType.SINGLE && count > 1) {
+                invalid("${menu.name}: '${group.name}' 옵션은 하나만 고를 수 있어요.")
+            }
+        }
     }
 
     private fun findOrderOrThrow(orderId: Long): Order =
