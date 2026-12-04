@@ -30,6 +30,8 @@ jwt:
 
 # 소셜 로그인 토큰 검증 설정
 oauth:
+  kakao:
+    app-id: ${KAKAO_APP_ID:} # 카카오 개발자 콘솔의 앱 ID(숫자) — 액세스 토큰 정보의 app_id와 대조
   apple:
     client-id: ${APPLE_CLIENT_ID:} # Sign in with Apple Services ID/Bundle ID — 토큰 aud와 대조
 

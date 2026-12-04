@@ -33,5 +33,7 @@ jwt:
   refresh-token-expiration: 1209600000
 
 oauth:
+  kakao:
+    app-id: "123456"
   apple:
     client-id: test-apple-client-id
