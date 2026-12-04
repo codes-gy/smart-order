@@ -2,9 +2,11 @@ package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.ServiceUnavailableException
 import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.member.Member
 import com.gy.smartorder.member.MemberStatus
 import com.gy.smartorder.member.MemberRepository
@@ -29,6 +31,7 @@ class AuthService(
     private val passwordEncoder: PasswordEncoder,
     private val jwtTokenProvider: JwtTokenProvider,
     private val redisTemplate: StringRedisTemplate,
+    private val tokenRevocationStore: TokenRevocationStore,
     private val couponService: CouponService,
     socialTokenVerifiers: List<SocialTokenVerifier>,
 ) {
@@ -40,7 +43,6 @@ class AuthService(
         private const val SMS_CODE_KEY_PREFIX = "sms:auth:"
         private val SMS_CODE_TTL: Duration = Duration.ofMinutes(3)
         private val PHONE_NUMBER_REGEX = Regex("^01[0-9]-?[0-9]{3,4}-?[0-9]{4}$")
-        private const val LOGOUT_KEY_PREFIX = "auth:logout:"
 
         // SMS OTP 남용 방지. 4자리(9천 가지) 코드라 시도 횟수를 제한하지 않으면 자동화로 맞힐 수 있다.
         // 번호당 코드 1개에 최대 5번까지만 비교하고, 발송은 번호·IP별로 1시간 한도를 둔다.
@@ -55,19 +57,15 @@ class AuthService(
         private val SMS_RATE_WINDOW: Duration = Duration.ofHours(1)
     }
 
-    // 로그아웃 시점을 memberId 기준으로 기록해두고, refresh()에서 그 시점 이전에 발급된 리프레시 토큰을
-    // 전부 무효화한다(토큰 자체를 저장하지 않는 방식 — 리프레시 토큰 문자열을 서버에 남기지 않아도 됨).
+    // 로그아웃 시점을 memberId 기준으로 기록해두고, 그 시점 이전에 발급된 이 회원의 액세스·리프레시 토큰을
+    // 전부 무효화한다(토큰 자체를 저장하지 않는 방식 — 토큰 문자열을 서버에 남기지 않아도 됨).
     // 프론트 authApi.logout()이 인자를 받지 않으므로(=특정 refreshToken을 지목할 수 없으므로) 이 회원의
-    // 모든 리프레시 토큰을 한 번에 무효화하는 방식을 택했다. TTL은 리프레시 토큰 최대 수명과 동일하게 둬서,
-    // 그 이후엔 어차피 토큰 자체가 만료되므로 키를 계속 들고 있을 필요가 없다.
+    // 모든 토큰을 한 번에 무효화하는 방식을 택했다. 액세스 토큰은 JwtAuthenticationFilter, 리프레시 토큰은
+    // refresh()가 같은 기준으로 거부한다(TokenRevocationStore, docs/adr/0009).
     @Transactional
     fun logout(memberId: Long?) {
         if (memberId == null) return
-        redisTemplate.opsForValue().set(
-            LOGOUT_KEY_PREFIX + memberId,
-            System.currentTimeMillis().toString(),
-            Duration.ofMillis(jwtTokenProvider.refreshTokenTtlMillis()),
-        )
+        tokenRevocationStore.revokeAllIssuedBefore(memberId)
     }
 
     @Transactional
@@ -176,9 +174,13 @@ class AuthService(
         }
 
         val memberId = requireNotNull(member.id)
-        val loggedOutAt = redisTemplate.opsForValue().get(LOGOUT_KEY_PREFIX + memberId)?.toLong()
-        if (loggedOutAt != null && jwtTokenProvider.getIssuedAt(token).time <= loggedOutAt) {
-            throw UnauthorizedException("INVALID_REFRESH_TOKEN", "리프레시 토큰이 유효하지 않습니다.")
+        when (tokenRevocationStore.check(memberId, jwtTokenProvider.getIssuedAt(token))) {
+            TokenRevocationStore.Status.REVOKED ->
+                throw UnauthorizedException("INVALID_REFRESH_TOKEN", "리프레시 토큰이 유효하지 않습니다.")
+            // 무효화 여부를 모르면 발급하지 않는다(fail-closed). 401이 아니라 503이라 클라이언트가 토큰을 지우지 않는다.
+            TokenRevocationStore.Status.UNAVAILABLE ->
+                throw ServiceUnavailableException("AUTH_STATE_UNAVAILABLE", "인증 상태를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.")
+            TokenRevocationStore.Status.VALID -> Unit
         }
         return AuthDto.RefreshResponse(
             accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),

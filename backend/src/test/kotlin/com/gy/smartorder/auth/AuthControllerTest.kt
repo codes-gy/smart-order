@@ -6,6 +6,7 @@ import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.config.security.SecurityConfig
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
@@ -36,6 +37,10 @@ class AuthControllerTest(
 
     @MockitoBean
     private lateinit var jwtTokenProvider: JwtTokenProvider
+
+    // JwtAuthenticationFilter의 회원 토큰 무효화 확인(Redis). 슬라이스엔 Redis가 없어 mock으로 채운다.
+    @MockitoBean
+    private lateinit var tokenRevocationStore: TokenRevocationStore
 
     @Test
     fun `회원가입에 성공하면 201과 토큰을 반환한다`() {

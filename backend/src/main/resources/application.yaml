@@ -18,6 +18,10 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
+      # 회원 토큰마다 무효화 여부를 Redis에서 확인한다(docs/adr/0009). 기본 60초를 그대로 두면 Redis가 멈췄을 때
+      # 인증이 필요한 요청이 전부 60초씩 묶이므로 짧게 끊고 503(fail-closed)으로 돌려준다.
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
 # 주문 상태 SSE 이벤트 전달 방식: redis(여러 서버에 Redis Pub/Sub으로 전달, 기본) | local(이 서버 구독자에게만)
 order:

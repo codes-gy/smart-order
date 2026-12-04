@@ -6,6 +6,7 @@ import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.auth.AuthDto
 import com.gy.smartorder.coupon.CouponDto
 import com.gy.smartorder.coupon.CouponService
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional
 class MemberService(
     private val memberRepository: MemberRepository,
     private val couponService: CouponService,
+    private val tokenRevocationStore: TokenRevocationStore,
 ) {
     companion object {
         private const val STAMP_GOAL = 10
@@ -89,6 +91,9 @@ class MemberService(
     fun deleteAccount(memberId: Long) {
         val member = getMember(memberId)
         member.updateStatus(MemberStatus.INACTIVE)
+        // 탈퇴 전에 발급된 액세스·리프레시 토큰을 모두 무효화한다. Redis 기록에 실패하면 예외로 트랜잭션이
+        // 롤백돼 탈퇴 자체가 실패한다 — "탈퇴했는데 토큰은 살아 있는" 상태를 만들지 않는다.
+        tokenRevocationStore.revokeAllIssuedBefore(memberId)
     }
 
     private fun getMember(memberId: Long): Member =

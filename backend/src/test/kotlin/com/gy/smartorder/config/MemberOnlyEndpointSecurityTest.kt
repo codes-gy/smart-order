@@ -3,6 +3,7 @@ package com.gy.smartorder.config
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.config.security.SecurityConfig
 import com.gy.smartorder.member.MemberController
 import com.gy.smartorder.member.MemberService
@@ -52,6 +53,10 @@ class MemberOnlyEndpointSecurityTest(
 
     @MockitoBean
     private lateinit var jwtTokenProvider: JwtTokenProvider
+
+    // JwtAuthenticationFilter의 회원 토큰 무효화 확인(Redis). 슬라이스엔 Redis가 없어 mock으로 채운다.
+    @MockitoBean
+    private lateinit var tokenRevocationStore: TokenRevocationStore
 
     private fun auth(id: Long, role: String) =
         authentication(UsernamePasswordAuthenticationToken(id, null, listOf(SimpleGrantedAuthority("ROLE_$role"))))
