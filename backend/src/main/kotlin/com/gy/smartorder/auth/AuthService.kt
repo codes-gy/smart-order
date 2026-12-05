@@ -192,7 +192,7 @@ class AuthService(
         if (!PHONE_NUMBER_REGEX.matches(request.phoneNumber)) {
             throw BadRequestException("INVALID_PHONE", "올바른 휴대폰 번호 형식이 아닙니다.")
         }
-        if (countInWindow(SMS_SEND_PHONE_KEY_PREFIX + request.phoneNumber, SMS_RATE_WINDOW) > SMS_MAX_SENDS_PER_PHONE ||
+        if (countInWindow(SMS_SEND_PHONE_KEY_PREFIX + phoneDigits(request.phoneNumber), SMS_RATE_WINDOW) > SMS_MAX_SENDS_PER_PHONE ||
             (clientIp != null && countInWindow(SMS_SEND_IP_KEY_PREFIX + clientIp, SMS_RATE_WINDOW) > SMS_MAX_SENDS_PER_IP)
         ) {
             throw TooManyRequestsException("SMS_RATE_LIMITED", "인증번호 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.")
@@ -273,6 +273,10 @@ class AuthService(
             accessToken = jwtTokenProvider.generateAccessToken(storeAccount.storeId, JwtTokenProvider.ROLE_STORE_ADMIN),
         )
     }
+
+    // 번호별 발송 한도는 같은 휴대폰이면 하이픈 표기와 상관없이 하나로 센다(010-1234-5678 = 01012345678).
+    // 표기마다 따로 세면 같은 번호에 한도의 4배까지 보낼 수 있다.
+    private fun phoneDigits(phoneNumber: String): String = phoneNumber.replace("-", "")
 
     // 고정 윈도 카운터: 첫 증가 때만 만료를 걸어, 윈도가 끝나면 키가 사라지고 0부터 다시 센다.
     private fun countInWindow(key: String, window: Duration): Long {

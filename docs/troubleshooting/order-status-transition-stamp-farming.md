@@ -31,3 +31,17 @@
 측정 방법: `./gradlew test --tests "*OrderServiceTest*" --tests "*CouponServiceTest*" --tests "*MemberServiceTest*"`를 복원 메서드만 추가한 상태(전이 규칙 전)와 수정 후에 실행.
 
 남은 점: 스탬프를 10개보다 많이 모은 상태에서 사용 후 취소하면 10개만 돌아와요. 결제(PG) 취소·환불은 미연동이에요.
+
+## 추가: 동시 상태 변경 (4차 리뷰)
+
+전이 규칙은 주문을 잠그지 않고 읽은 상태로 판단해서, 같은 주문의 상태 변경이 동시에 오면(POS 두 대, 더블 클릭) 두 요청이 같은 이전 상태를 보고 둘 다 통과했어요. 2차에서 스탬프 증감을 조건부 UPDATE로 바꾼 뒤에는 그 중복이 그대로 쌓였어요.
+
+- 재현: `OrderStatusConcurrencyTest` — 스레드 8개가 같은 주문을 동시에 바꿈(H2).
+- 조치: `OrderRepository.findByIdForUpdate`(`PESSIMISTIC_WRITE`, `SELECT ... FOR UPDATE`)로 읽어 같은 주문의 상태 변경을 한 줄로 세웠어요. 뒤 요청은 앞 트랜잭션 커밋 뒤의 상태를 보고 "같은 상태 재요청" 또는 전이 거부로 끝나요.
+
+| 지표 | 수정 전 | 수정 후 |
+|---|---|---|
+| 동시 취소 8번 후 스탬프(사용 후 0개에서 시작) | 80 | 10 |
+| 동시 픽업 완료 8번 후 스탬프 | 8 | 1 |
+
+측정 방법: `./gradlew test --tests '*OrderStatusConcurrencyTest'`(H2). 수정 후는 PostgreSQL 16(`SPRING_DATASOURCE_*`)에서도 통과.

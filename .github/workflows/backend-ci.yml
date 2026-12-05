@@ -6,8 +6,9 @@ on:
     paths:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
+  # 쌓인 PR(base = improve/* 브랜치)에서도 돌도록 improve/**를 포함한다. 이 워크플로에는 배포 잡이 없다.
   pull_request:
-    branches: [develop]
+    branches: [develop, "improve/**"]
     paths:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
@@ -88,6 +89,7 @@ jobs:
         run: >-
           ./gradlew test
           --tests '*RewardConcurrencyTest'
+          --tests '*OrderStatusConcurrencyTest'
           --tests '*OrderFlowIntegrationTest'
           --tests '*OrderEventAfterCommitTest'
 

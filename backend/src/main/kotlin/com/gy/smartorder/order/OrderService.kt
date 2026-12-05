@@ -140,7 +140,10 @@ class OrderService(
 
     @Transactional
     fun updateOrderStatus(orderId: Long, req: OrderDto.OrderStatusUpdateRequest, principalStoreId: Long): OrderDto.OrderResponse {
-        val order = findOrderOrThrow(orderId)
+        // 잠근 채로 읽는다. 동시에 온 같은 주문의 상태 변경은 앞 트랜잭션이 커밋될 때까지 기다렸다가 바뀐 상태를 보므로
+        // 아래 "같은 상태 재요청"이나 전이 규칙에 걸려, 적립·복원 같은 부수 효과가 주문당 한 번만 일어난다.
+        val order = orderRepository.findByIdForUpdate(orderId)
+            ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
         assertOwnStore(order.store.id, principalStoreId)
         val newStatus = req.status!!
         // 같은 상태로의 재요청(네트워크 재시도 등)은 아무것도 바꾸지 않고 현재 상태를 그대로 돌려준다.
