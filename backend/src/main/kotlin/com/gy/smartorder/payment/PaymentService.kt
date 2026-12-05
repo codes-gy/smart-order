@@ -4,8 +4,8 @@ import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.order.OrderRepository
+import com.gy.smartorder.order.OrderStatus
 import org.springframework.dao.DataIntegrityViolationException
-import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -30,13 +30,19 @@ class PaymentService(
         }
 
         val orderId = req.orderId!!
-        val order = orderRepository.findByIdOrNull(orderId)
+        // 주문 상태 변경(취소)과 같은 행 잠금으로 줄을 세운다. 잠그지 않으면 취소와 동시에 승인된 결제가 환불 예약을 놓친다.
+        val order = orderRepository.findByIdForUpdate(orderId)
             ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
 
         // IDOR 방지(2026-09 보안 점검): orderId만 안다고 아무나 그 주문을 "결제완료" 처리할 수 없도록,
         // 반드시 그 주문을 생성한 본인만 결제를 승인할 수 있게 한다.
         if (order.memberId != memberId) {
             throw ForbiddenException("ORDER_ACCESS_DENIED", "본인 주문만 결제할 수 있습니다.")
+        }
+
+        // 취소된 주문은 결제를 받지 않는다(받으면 환불할 경로가 없다).
+        if (order.status == OrderStatus.CANCELLED) {
+            throw ConflictException("ORDER_CANCELLED", "취소된 주문은 결제할 수 없어요.")
         }
 
         // 같은 주문에 대해 다른 paymentKey로 이미 승인된 결제가 있으면(예: 응답 유실 후 재시도) 기존 결제를 반환한다.

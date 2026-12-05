@@ -29,6 +29,11 @@ order:
   events:
     relay: local
 
+# 환불 재시도 스케줄러는 테스트에서 끈다 — 테스트가 RefundProcessor.retryDueRefunds()를 직접 부른다.
+payment:
+  refund:
+    retry-enabled: false
+
 jwt:
   secret: test-jwt-secret-test-jwt-secret-test-jwt-secret
   access-token-expiration: 3600000

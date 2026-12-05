@@ -50,6 +50,7 @@ class OrderValidationTest {
         orderService = OrderService(
             orderRepository, storeRepository, menuRepository,
             mock(OrderEventPublisher::class.java), couponService, memberService, mock(ApplicationEventPublisher::class.java),
+            mock(com.gy.smartorder.payment.RefundProcessor::class.java),
         )
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
     }

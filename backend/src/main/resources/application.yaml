@@ -28,6 +28,15 @@ order:
   events:
     relay: ${ORDER_EVENTS_RELAY:redis}
 
+# 결제 어댑터와 주문 취소 환불(docs/adr/0012). 실제 PG 어댑터는 아직 없다 — fake는 네트워크를 쓰지 않는다.
+payment:
+  gateway: ${PAYMENT_GATEWAY:fake}
+  refund:
+    max-attempts: ${REFUND_MAX_ATTEMPTS:5}
+    initial-backoff: ${REFUND_INITIAL_BACKOFF:1m}
+    lease: 5m
+    retry-interval-ms: ${REFUND_RETRY_INTERVAL_MS:60000}
+
 # JWT 설정
 jwt:
   secret: ${JWT_SECRET}
