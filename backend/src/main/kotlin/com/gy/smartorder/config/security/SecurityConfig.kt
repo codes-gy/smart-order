@@ -3,6 +3,7 @@ package com.gy.smartorder.config.security
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
 import com.gy.smartorder.config.passport.JwtAuthenticationFilter
+import com.gy.smartorder.config.observability.MetricsTokenAuthorizationManager
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -29,6 +30,7 @@ class SecurityConfig(
     private val jwtAuthenticationFilter: JwtAuthenticationFilter,
     private val jwtAuthenticationEntryPoint: JwtAuthenticationEntryPoint,
     private val jwtAccessDeniedHandler: JwtAccessDeniedHandler,
+    private val metricsTokenAuthorizationManager: MetricsTokenAuthorizationManager,
     @Value("\${cors.allowed-origins}") private val corsAllowedOrigins: String,
 
 ) {
@@ -59,6 +61,8 @@ class SecurityConfig(
                 authorize("/h2-console/**", permitAll)
                 // 헬스 체크만 공개. 나머지 actuator 경로는 노출도 하지 않고, 아래 anyRequest 규칙으로 인증도 요구한다.
                 authorize("/actuator/health", permitAll)
+                // Prometheus 지표는 METRICS_TOKEN을 가진 스크레이퍼만(회원·매장 JWT와 무관).
+                authorize("/actuator/prometheus", metricsTokenAuthorizationManager)
 
                 authorize("/admin/**", hasRole("ADMIN"))
 

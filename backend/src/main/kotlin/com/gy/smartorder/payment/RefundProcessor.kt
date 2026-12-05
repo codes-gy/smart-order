@@ -1,5 +1,7 @@
 package com.gy.smartorder.payment
 
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.ApplicationEventPublisher
@@ -37,7 +39,14 @@ class RefundProcessor(
     @Value("\${payment.refund.initial-backoff:1m}") private val initialBackoff: Duration,
     @Value("\${payment.refund.lease:5m}") private val lease: Duration,
     @Value("\${payment.refund.retry-enabled:true}") private val retryEnabled: Boolean,
+    meterRegistry: MeterRegistry,
 ) {
+    // 환불 시도 결과: success / failure(PG가 실패 응답) / error(예외 — 응답을 모름). 0이어도 보이게 미리 등록한다.
+    private val attemptCounters = listOf("success", "failure", "error").associateWith { result ->
+        Counter.builder("smartorder.refund.attempts").tag("result", result)
+            .description("PG 환불 요청 결과").register(meterRegistry)
+    }
+
     companion object {
         private val log = LoggerFactory.getLogger(RefundProcessor::class.java)
         private val CLAIMABLE = listOf(PaymentStatus.REFUND_PENDING, PaymentStatus.REFUND_FAILED, PaymentStatus.REFUND_IN_PROGRESS)
@@ -93,9 +102,12 @@ class RefundProcessor(
             idempotencyKey = "refund-${payment.id}",
         )
         val result = try {
-            paymentGateway.refund(request)
+            paymentGateway.refund(request).also {
+                attemptCounters.getValue(if (it is RefundResult.Success) "success" else "failure").increment()
+            }
         } catch (ex: Exception) {
             // 네트워크 오류 등 응답을 모르는 실패는 재시도한다. 멱등성 키가 같아 PG에서 두 번 환불되지 않는다.
+            attemptCounters.getValue("error").increment()
             RefundResult.Failure("GATEWAY_ERROR", ex.message ?: ex.javaClass.simpleName, retryable = true)
         }
         newTransaction.executeWithoutResult { record(paymentId, result) }

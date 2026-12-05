@@ -1,5 +1,7 @@
 package com.gy.smartorder.config.passport
 
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.MeterRegistry
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -23,7 +25,17 @@ import org.springframework.web.filter.OncePerRequestFilter
 class JwtAuthenticationFilter(
     private val jwtTokenProvider: JwtTokenProvider,
     private val tokenRevocationStore: TokenRevocationStore,
+    meterRegistry: MeterRegistry,
 ) : OncePerRequestFilter() {
+
+    // 무효화로 거부한 토큰 수: revoked(로그아웃·탈퇴·세션 끊김) / unavailable(Redis 장애, fail-closed). 장애 알림에 쓴다.
+    private val rejectionCounters = mapOf(
+        TokenRevocationStore.Status.REVOKED to "revoked",
+        TokenRevocationStore.Status.UNAVAILABLE to "unavailable",
+    ).mapValues { (_, reason) ->
+        Counter.builder("smartorder.auth.token.rejections").tag("reason", reason)
+            .description("무효화 확인으로 거부한 토큰 수").register(meterRegistry)
+    }
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -47,6 +59,7 @@ class JwtAuthenticationFilter(
             }
             if (revocation == TokenRevocationStore.Status.REVOKED || revocation == TokenRevocationStore.Status.UNAVAILABLE) {
                 request.setAttribute(REJECTION_ATTRIBUTE, revocation)
+                rejectionCounters[revocation]?.increment()
             } else {
                 val authorities = listOf(SimpleGrantedAuthority("ROLE_$role"))
                 val authentication = UsernamePasswordAuthenticationToken(subjectId, null, authorities)

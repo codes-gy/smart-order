@@ -28,7 +28,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  * `JwtAuthenticationFilter`가 `JwtTokenProvider`를 요구하는데 슬라이스엔 그 빈이 없어 `@MockitoBean`으로 채워준다.
  */
 @WebMvcTest(AuthController::class)
-@Import(SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class)
+@Import(
+    SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class,
+    // 4차: SecurityConfig가 지표 토큰 검사기를, JwtAuthenticationFilter가 MeterRegistry를 요구한다(슬라이스엔 없음).
+    com.gy.smartorder.config.observability.MetricsTokenAuthorizationManager::class,
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry::class,
+)
 class AuthControllerTest(
     @Autowired private val mockMvc: MockMvc,
 ) {

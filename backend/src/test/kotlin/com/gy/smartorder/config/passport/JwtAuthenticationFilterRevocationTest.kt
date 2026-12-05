@@ -31,7 +31,7 @@ class JwtAuthenticationFilterRevocationTest {
     @BeforeEach
     fun setUp() {
         store = mock(TokenRevocationStore::class.java)
-        filter = JwtAuthenticationFilter(jwt, store)
+        filter = JwtAuthenticationFilter(jwt, store, io.micrometer.core.instrument.simple.SimpleMeterRegistry())
         SecurityContextHolder.clearContext()
     }
 

@@ -52,6 +52,7 @@ dependencies {
 
     //Actuator
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus") // /actuator/prometheus (docs/adr/0014)
 
     //Swagger
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.5")
