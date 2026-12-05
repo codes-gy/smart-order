@@ -35,7 +35,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  * 같은 번호의 무관한 회원으로 동작해 버린다. 회원 전용 API는 USER/ADMIN 역할만 통과해야 한다.
  */
 @WebMvcTest(controllers = [MemberController::class, OrderController::class, PaymentController::class])
-@Import(SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class)
+@Import(
+    SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class,
+    // 4차: SecurityConfig가 지표 토큰 검사기를, JwtAuthenticationFilter가 MeterRegistry를 요구한다(슬라이스엔 없음).
+    com.gy.smartorder.config.observability.MetricsTokenAuthorizationManager::class,
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry::class,
+)
 class MemberOnlyEndpointSecurityTest(
     @Autowired private val mockMvc: MockMvc,
 ) {

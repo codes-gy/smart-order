@@ -1,6 +1,6 @@
 # ☕ 카페 실시간 선주문 & 픽업 플랫폼 (smart-order)
 
-> 출근 시간 선주문·매장 주문 큐·SSE 주문 추적을 갖춘 Kotlin/Spring Boot 백엔드 + Next.js PWA 프론트. 1·2차에 걸쳐 권한·동시성·주문 검증 문제를 고치고, mock이던 프론트를 실제 API에 연결했어요. 백엔드 테스트 190건(Redis 필요 2건 포함) 통과, 로컬 부하 테스트에서 초당 약 115건 주문 흐름을 오류 없이 처리(2026-12-05, 개발 PC 1대).
+> 출근 시간 선주문·매장 주문 큐·SSE 주문 추적을 갖춘 Kotlin/Spring Boot 백엔드 + Next.js PWA 프론트. 1~4차에 걸쳐 권한·동시성·주문 검증·토큰 무효화·환불 흐름을 고치고, mock이던 프론트를 실제 API에 연결했어요. 백엔드 테스트 252건(Redis·PostgreSQL 필요 포함) 통과, 로컬 부하 테스트에서 초당 약 115건 주문 흐름을 오류 없이 처리(2026-12-05, 개발 PC 1대).
 
 **바쁜 출근 시간, 기다림 없는 간편한 음료 주문!**
 출근 시간대 주문을 받아 처리하고, 매장의 조리/픽업 상태를 실시간(SSE)으로 고객에게 알려 주는 스마트오더 플랫폼이에요.
@@ -32,6 +32,13 @@
 | 주문 시 매장 영업 상태·메뉴 소속·숨김 메뉴·옵션 구조를 보지 않았어요 | 409 `STORE_NOT_OPEN`/`ORDER_VALIDATION_FAILED`, 400 `INVALID_OPTIONS` | 테스트 9건 중 8건 실패 → 통과 ([기록](docs/troubleshooting/order-validation-store-menu-options.md)) |
 | 카테고리 `order` 컬럼이 SQL 예약어라 카테고리·메뉴 API가 실제 DB에서 SQL 오류였어요 | 컬럼명 인용(마이그레이션과 일치) | PostgreSQL에 카테고리·메뉴 생성 성공 ([기록](docs/troubleshooting/category-order-reserved-word.md)) |
 | 로그아웃·탈퇴 뒤에도 액세스 토큰이 최대 1시간 동안 통했어요 | 로그아웃·탈퇴 시각을 Redis에 두고 그 전에 발급된 회원 액세스·리프레시 토큰 거부, Redis 장애 시 거부(503) ([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)) | 로그아웃·탈퇴 뒤 `GET /members/me` 200 → 401, Redis 불가 시 503. 회원 요청당 Redis GET 1회(로컬 Docker 평균 0.62~0.74ms) ([기록](docs/troubleshooting/access-token-valid-after-logout.md)) |
+| 휴대폰에서 로그아웃하면 태블릿까지 모든 기기가 끊겼어요 | 리프레시 토큰 jti를 기기 세션으로 Redis에 등록, 기기별 로그아웃은 그 세션만 삭제, `logout-all`은 기존 시각 블랙리스트 ([ADR 0010](docs/adr/0010-device-sessions-by-refresh-token-jti.md)) | 한 기기 로그아웃 뒤 그 기기 401·다른 기기 200, 요청당 Redis 왕복 1회 유지(MGET) |
+| 매장 비밀번호를 바꿔도 이미 받은 매장 토큰이 1시간 동안 통했어요(바꾸는 API도 없었어요) | 매장 로그아웃·비밀번호 변경 시각 이전 매장 토큰 거부 ([ADR 0011](docs/adr/0011-revoke-store-admin-tokens-on-logout-and-password-change.md)) | 변경 뒤 기존 토큰 200 → 401, 옛 비밀번호 로그인 401 |
+| 주문을 취소해도 결제는 그대로였어요 | 커밋 뒤 PG 어댑터 인터페이스로 환불, 실패는 결제 행 상태 + 지수 백오프 재시도(가짜 PG만, 실제 PG 미연동) ([ADR 0012](docs/adr/0012-refund-on-cancel-through-gateway-port-with-retry.md)) | 취소 → `REFUNDED`, 실패 → `REFUND_FAILED` → 재시도 성공, 같은 멱등성 키 |
+| 거리순 매장 목록이 매 요청 매장 전체를 훑어 정렬했어요 | 위경도 사각형(기존 인덱스)으로 후보를 줄이고 반경을 넓혀 가며 검색 ([ADR 0013](docs/adr/0013-store-distance-search-with-lat-lng-bounding-box.md)) | 매장 1만 개 DB 실행 시간: 첫 페이지 4.3~4.6ms → 0.40~0.42ms, 5페이지 8.1~15.5ms → 0.82~0.85ms ([기록](docs/troubleshooting/store-distance-full-scan.md)) |
+| prod Flyway 마이그레이션이 한 번도 돌지 않았어요(Boot 4 자동 구성 모듈 누락) | `spring-boot-starter-flyway` + 빈 DB에서 마이그레이션·`validate` 검사 테스트 | 빈 DB `missing table` → 통과 ([기록](docs/troubleshooting/flyway-not-running-on-boot4.md)) |
+| 지표가 없고, 500 오류가 로그에 남지 않았어요 | Prometheus 지표(지표 토큰 보호)·서비스 지표·요청 ID·ECS JSON 로그 ([ADR 0014](docs/adr/0014-prometheus-metrics-behind-token-and-structured-logs.md)) | 토큰 없이 401, 토큰으로 `smartorder_*` 지표 확인. 로그 JSON에 `requestId` |
+| 4차 리뷰에서 고친 것 | 같은 주문 동시 상태 변경 시 스탬프 중복(행 잠금), SMS 하이픈 표기로 발송 한도 우회, Redis 장애 중 로그아웃 204 | 동시 취소 8번 스탬프 +80 → +10 ([기록](docs/troubleshooting/order-status-transition-stamp-farming.md)), [ADR 0002](docs/adr/0002-sms-otp-attempt-and-rate-limits-in-redis.md), [ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md) |
 | 그 밖의 2차 수정 | 감사(`@EnableJpaAuditing`), 중복 이름 409, 카카오 `app_id` 확인, JSON-LD 이스케이프, 안 쓰는 의존성 제거 | [감사](docs/troubleshooting/jpa-auditing-not-enabled.md) · [409](docs/troubleshooting/duplicate-name-returns-500.md) · [카카오](docs/troubleshooting/kakao-token-app-id-not-checked.md) · [JSON-LD](docs/troubleshooting/json-ld-script-injection.md) · [의존성(jar 164MB → 88MB)](docs/troubleshooting/unused-dependencies.md) |
 
 ---
@@ -78,11 +85,12 @@
 | **Language & Framework** | Kotlin 2.3.21, Spring Boot 4.1.0 (Java 25 toolchain), Spring Data JPA | null 안전성과 간결한 DTO(data class). JPA로 도메인 엔티티 중심 설계 |
 | **Security** | Spring Security, JWT(jjwt 0.12.6) | 세션 없는(STATELESS) API, 회원/매장 두 종류 principal을 role 클레임으로 구분 |
 | **Database** | PostgreSQL + Flyway(prod), H2(local/test, `MODE=PostgreSQL`) | 운영은 마이그레이션으로 스키마 관리, 테스트는 외부 DB 없이 실행 |
-| **Cache** | Redis (`StringRedisTemplate`) | SMS 인증번호(3분 TTL), 로그아웃·탈퇴 시점(회원 토큰 무효화), SMS 요청 한도 카운터. 여러 인스턴스가 상태를 공유해야 하는 값만 둬요 |
+| **Cache** | Redis (`StringRedisTemplate`) | SMS 인증번호(3분 TTL), 로그아웃·탈퇴 시점과 기기 세션(회원 토큰 무효화), 매장 토큰 무효화 시점, SMS 요청 한도 카운터. 여러 인스턴스가 상태를 공유해야 하는 값만 둬요 |
+| **Observability** | Spring Boot Actuator + Micrometer Prometheus, Boot 구조화 로그(ECS) | 지표는 지표 전용 토큰으로 보호, 로그에 요청 ID([ADR 0014](docs/adr/0014-prometheus-metrics-behind-token-and-structured-logs.md)) |
 | **Realtime** | SSE (`SseEmitter`) + Redis Pub/Sub | 서버→클라이언트 단방향 상태 알림이라 WebSocket보다 단순. 구독은 서버 메모리, 서버 간 전달은 이미 쓰는 Redis로 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) |
 | **API 문서** | springdoc-openapi 2.8.5 | `/swagger-ui.html`, `/docs` |
 | **Frontend** | Next.js 16, React 19, TypeScript, Tailwind CSS 4, Zustand, TanStack Query, react-hook-form, Vitest | PWA(서비스 워커·매니페스트). 모든 API 함수가 백엔드를 불러요 |
-| **Dev Tools** | Git, GitHub Actions(backend/frontend CI), Docker, k6, Claude Code | |
+| **Dev Tools** | Git, GitHub Actions(backend/frontend CI, CodeQL), Dependabot, Docker, k6, Claude Code | |
 
 > 정정: 예전 README는 **Redisson**(동시성)과 **Apache Kafka**(메시징)를 썼다고 적었지만 코드에는 없었어요. 2차에서 쓰지 않던 Kafka·`firebase-admin` 의존성을 지웠어요. 동시성은 DB 유니크 제약(멱등성 키)과 조건부 UPDATE(쿠폰·스탬프)로 처리하고, Spring 이벤트는 주문 상태 SSE를 커밋 뒤에 보내는 데만 써요(`@TransactionalEventListener`).
 
@@ -168,9 +176,14 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/smartorder SPRING_DATASOU
 SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD=changeme \
 ./gradlew test --tests "*RewardConcurrencyTest" --tests "*OrderFlowIntegrationTest" --tests "*OrderEventAfterCommitTest"
 
-# 서버 두 대 + Redis SSE 전달, 로그아웃·탈퇴 토큰 무효화 (Redis 필요, 없으면 자동으로 건너뜀)
-SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest" --tests "*TokenRevocationIntegrationTest"
+# 서버 두 대 + Redis SSE 전달, 토큰 무효화·기기별 로그아웃·매장 토큰 (Redis 필요, 없으면 자동으로 건너뜀)
+SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest" --tests "*TokenRevocationIntegrationTest" --tests "*SessionLogoutIntegrationTest"
+
+# prod처럼 Flyway 마이그레이션 + Hibernate validate (빈 PostgreSQL DB 필요, 없으면 건너뜀)
+SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest"
 ```
+
+- 2026-12-05 로컬 결과(4차): Redis·Flyway DB 환경변수를 주면 전체 **252건, 실패 0, 건너뜀 0**(`redis:7-alpine`, PostgreSQL 16). 주문 동시성·환불·거리 검색 테스트는 PostgreSQL 16에서도 통과.
 
 - 2026-12-05 로컬 결과(3차): 전체 **210건, 실패 0**. Redis 없이 5건 건너뜀(Redis 필요 테스트), `redis:7-alpine` 컨테이너를 `SMARTORDER_IT_REDIS_PORT`로 주면 건너뜀 0.
 
@@ -189,19 +202,19 @@ E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' n
 
 - 2026-12-05 로컬 결과(3차): 단위 16건 통과(e2e 1건 건너뜀), lint 통과. 2차: 단위 13건 통과, lint·build 성공, 계약 테스트 1건 통과(PostgreSQL 16 + Redis 7 + 백엔드 jar).
 - 부하 테스트: [docs/load-test.md](docs/load-test.md) (k6, Docker).
-- CI: `backend-ci.yml`(`./gradlew build` + PostgreSQL·Redis 서비스로 동시성·통합 테스트), `frontend-ci.yml`(lint + `npm test`), 대상 브랜치 `develop`.
+- CI: `backend-ci.yml`(`./gradlew build` + PostgreSQL·Redis 서비스로 동시성·통합·Flyway 검사), `frontend-ci.yml`(lint + `npm test`), `codeql.yml`(java-kotlin, javascript-typescript, 주 1회 + PR). 대상 브랜치 `develop`, `improve/**`(쌓인 PR). Dependabot(gradle·npm·github-actions, 주 1회, PR 5개 한도).
 
 ---
 
 ## 알려진 한계와 다음 계획
 
-- **매장 목록 거리 정렬**: DB가 매 요청 매장 전체를 훑고 정렬해요(PostgreSQL 실행 계획 `Seq Scan → Sort → Limit`). 부하 테스트는 매장 3개로만 했어요. 매장 수가 많아지면 PostGIS `geography` + KNN 인덱스나 반경 필터가 필요해요.
+- **매장 목록 거리 정렬**([ADR 0013](docs/adr/0013-store-distance-search-with-lat-lng-bounding-box.md)): 위경도 사각형으로 후보를 줄여요. 매장이 아주 드문 곳은 반경을 넓히느라 쿼리가 여러 번(측정: 4번) 나가요. 앱 전체 응답 시간·동시 부하는 매장 1만 개로 다시 재지 않았어요(DB 실행 시간만).
 - **principal 혼동의 근본 원인**: 회원·매장 토큰이 같은 Long principal을 써요. 지금은 경로별 역할 규칙으로 막았고, `MemberPrincipal`/`StorePrincipal` 타입 분리가 다음 단계예요.
 - **SMS**: 실제 발송 벤더 미연동(로그 mock). 프록시 뒤 배포 시 클라이언트 IP 설정(`server.forward-headers-strategy`) 필요.
-- **결제**: PG 승인 API 호출·환불 미연동. 주문 취소 시 쿠폰·스탬프는 돌려주지만 결제는 그대로예요.
+- **결제**([ADR 0012](docs/adr/0012-refund-on-cancel-through-gateway-port-with-retry.md)): 실제 PG 승인·환불 API는 미연동이에요. 취소 환불은 가짜 어댑터(`FakePaymentGateway`)로만 동작하고, 재시도가 멈춘 건(`REFUND_FAILED`, 다음 시각 없음)은 로그·지표로만 보여요. 부분 환불 없음.
 - **SSE**: Redis Pub/Sub은 메시지를 저장하지 않아, 구독 서버가 잠깐 끊긴 사이 이벤트는 REST 폴링 폴백으로만 메워져요. 동시 구독 수 한계는 미측정이에요. SSE 연결이 끊길 때 Spring Security 비동기 디스패치 `AccessDeniedException`이 ERROR 로그로 찍혀요(응답 영향 없음, 미수정).
 - **waitingOrderCount**: 매장 목록 응답에서 항상 0이에요(집계 미구현).
-- **토큰 무효화**([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)): Redis가 회원 인증의 필수 의존성이 됐어요 — Redis에 닿지 못하면 회원 API는 503이에요(공개 조회·매장 토큰은 계속 동작). 로그아웃은 기기별이 아니라 그 회원의 모든 토큰을 끊어요. JWT `iat`가 초 단위라 로그아웃 직후 1초 안에 다시 로그인한 토큰도 거부될 수 있어요. 매장(STORE_ADMIN) 토큰은 무효화 수단이 없어요. 운영 네트워크에서의 Redis 조회 지연은 미측정이에요.
+- **토큰 무효화**([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)): Redis가 회원·매장 인증의 필수 의존성이에요 — Redis에 닿지 못하면 회원 API와 매장 API는 503이에요(공개 조회는 계속 동작). 기기별 로그아웃은 4차에 추가했지만([ADR 0010](docs/adr/0010-device-sessions-by-refresh-token-jti.md)) 4차 이전 발급 토큰은 만료(최대 14일)까지 기기별로 끊을 수 없어요. 매장 토큰도 이제 Redis를 확인해 Redis 장애 시 POS도 503이에요([ADR 0011](docs/adr/0011-revoke-store-admin-tokens-on-logout-and-password-change.md)). JWT `iat`가 초 단위라 로그아웃 직후 1초 안에 다시 로그인한 토큰도 거부될 수 있어요. 운영 네트워크에서의 Redis 조회 지연은 미측정이에요.
 - **실패 뒤 같은 트랜잭션 재조회**: `AuthService.signup`의 중복 가입 처리도 유니크 제약 실패 뒤 같은 트랜잭션에서 다시 조회해요(주문과 같은 구조, [ADR 0006](docs/adr/0006-idempotent-order-recovery-outside-transaction.md)). 동시 가입 시 409 대신 500이 날 수 있어요(미검증).
 - **프론트**: 브라우저로 화면을 눌러 본 확인은 하지 않았어요(계약 테스트로 대신). 카카오/애플 SDK 미연동이라 소셜 로그인은 실패해요. 결제는 PG 연동 전이라 화면에서 만든 결제 키를 보내요. 메뉴는 카테고리 수만큼 요청해요.
 - **로컬 부하 수치**: 개발 PC 한 대에서 k6·백엔드·DB를 함께 돌린 값이라 운영 성능을 뜻하지 않아요. 병목 지점은 측정하지 않았어요.

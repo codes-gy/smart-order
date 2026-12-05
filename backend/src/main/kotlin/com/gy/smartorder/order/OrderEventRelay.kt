@@ -1,5 +1,7 @@
 package com.gy.smartorder.order
 
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionPhase
@@ -28,9 +30,17 @@ interface OrderEventRelay {
 @Component
 class OrderStatusChangedListener(
     private val orderEventRelay: OrderEventRelay,
+    meterRegistry: MeterRegistry,
 ) {
+    // 커밋된 상태 변경만 센다(롤백된 변경은 이 리스너까지 오지 않는다). 상태별로 미리 등록해 0도 보이게 한다.
+    private val statusCounters = OrderStatus.entries.associateWith { status ->
+        Counter.builder("smartorder.order.status.changes").tag("status", status.name)
+            .description("커밋된 주문 상태 변경 수").register(meterRegistry)
+    }
+
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     fun onStatusChanged(event: OrderStatusChangedEvent) {
+        statusCounters[event.event.status]?.increment()
         orderEventRelay.relay(event.orderId, event.event)
     }
 }

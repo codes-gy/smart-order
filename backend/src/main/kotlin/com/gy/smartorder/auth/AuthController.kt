@@ -11,6 +11,7 @@ import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -45,8 +46,19 @@ class AuthController(
     // 같은 id의 무관한 회원 리프레시 토큰을 무효화시키는 사고가 나므로, role이 STORE_ADMIN이면 로그아웃 처리를 건너뛴다.
     // Redis 장애로 필터가 토큰의 무효화 여부를 확인하지 못하면 authentication이 null이 된다. 그대로 두면 아무것도
     // 기록하지 않고 204를 돌려줘 "로그아웃됐다"고 믿게 되므로, 그 경우는 503으로 실패를 알린다(docs/adr/0009).
+    //
+    // 본문에 refreshToken이 있으면 그 기기 세션만 끊는다(기기별 로그아웃, docs/adr/0010). 본문이 없으면 예전처럼 전체 로그아웃.
     @PostMapping("/logout")
-    fun logout(authentication: Authentication?, httpRequest: HttpServletRequest): ResponseEntity<Void> {
+    fun logout(
+        authentication: Authentication?,
+        httpRequest: HttpServletRequest,
+        @RequestBody(required = false) req: AuthDto.LogoutRequest?,
+    ): ResponseEntity<Void> {
+        val refreshToken = req?.refreshToken?.takeIf { it.isNotBlank() }
+        if (refreshToken != null) {
+            authService.logoutDevice(refreshToken)
+            return ResponseEntity.noContent().build()
+        }
         if (httpRequest.getAttribute(JwtAuthenticationFilter.REJECTION_ATTRIBUTE) == TokenRevocationStore.Status.UNAVAILABLE) {
             throw ServiceUnavailableException("AUTH_STATE_UNAVAILABLE", "인증 상태를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.")
         }
@@ -54,6 +66,30 @@ class AuthController(
             ?.any { it.authority == "ROLE_${JwtTokenProvider.ROLE_STORE_ADMIN}" } ?: false
         val memberId = (authentication?.principal as? Long)?.takeUnless { isStoreAdmin }
         authService.logout(memberId)
+        return ResponseEntity.noContent().build()
+    }
+
+    /** 모든 기기에서 로그아웃(이 회원의 지금까지 발급된 토큰 전부). 회원 토큰 필요(SecurityConfig). */
+    @PostMapping("/logout-all")
+    fun logoutAll(authentication: Authentication): ResponseEntity<Void> {
+        authService.logout(authentication.principal as Long)
+        return ResponseEntity.noContent().build()
+    }
+
+    /** 매장 관리자 로그아웃. 그 매장의 지금까지 발급된 매장 토큰을 모두 끊는다. STORE_ADMIN 토큰 필요(SecurityConfig). */
+    @PostMapping("/store-logout")
+    fun storeLogout(authentication: Authentication): ResponseEntity<Void> {
+        authService.storeLogout(authentication.principal as Long)
+        return ResponseEntity.noContent().build()
+    }
+
+    /** 매장 비밀번호 변경. 성공하면 기존 매장 토큰이 모두 끊겨 다시 로그인해야 한다. */
+    @PatchMapping("/store-password")
+    fun changeStorePassword(
+        authentication: Authentication,
+        @Valid @RequestBody req: AuthDto.StorePasswordChangeRequest,
+    ): ResponseEntity<Void> {
+        authService.changeStorePassword(authentication.principal as Long, req)
         return ResponseEntity.noContent().build()
     }
 

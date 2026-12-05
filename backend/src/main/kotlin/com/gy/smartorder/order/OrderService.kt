@@ -1,6 +1,7 @@
 package com.gy.smartorder.order
 
 import org.springframework.context.ApplicationEventPublisher
+import com.gy.smartorder.payment.RefundProcessor
 import com.gy.smartorder.menu.MenuOptionType
 import com.gy.smartorder.store.Store
 import com.gy.smartorder.store.StoreStatus
@@ -29,6 +30,7 @@ class OrderService(
     private val couponService: CouponService,
     private val memberService: MemberService,
     private val applicationEventPublisher: ApplicationEventPublisher,
+    private val refundProcessor: RefundProcessor,
 )
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
@@ -160,7 +162,11 @@ class OrderService(
         when (newStatus) {
             // 전이 규칙상 PICKED_UP에는 READY에서 한 번만 들어올 수 있어 적립도 주문당 한 번이다.
             OrderStatus.PICKED_UP -> memberService.earnStamp(order.memberId)
-            OrderStatus.CANCELLED -> restoreRewards(order)
+            OrderStatus.CANCELLED -> {
+                restoreRewards(order)
+                // 결제가 있으면 환불을 예약한다. PG 호출은 이 트랜잭션이 커밋된 뒤에 한다(docs/adr/0012).
+                refundProcessor.requestRefund(order.id)
+            }
             else -> Unit
         }
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
@@ -181,7 +187,7 @@ class OrderService(
         return orderEventPublisher.subscribe(orderId, OrderDto.OrderTrackingEvent.from(order))
     }
 
-    /** 취소된 주문에서 쓴 쿠폰·스탬프 리워드를 되돌린다. 결제 취소(PG 환불)는 아직 연동돼 있지 않다. */
+    /** 취소된 주문에서 쓴 쿠폰·스탬프 리워드를 되돌린다. 결제 환불은 RefundProcessor가 맡는다. */
     private fun restoreRewards(order: Order) {
         order.couponId?.let { couponService.restore(order.memberId, it) }
         if (order.useStamp) {

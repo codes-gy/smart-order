@@ -49,6 +49,7 @@ class OrderServiceTest {
         orderService = OrderService(
             orderRepository, storeRepository, menuRepository, orderEventPublisher, couponService, memberService,
             mock(ApplicationEventPublisher::class.java),
+            mock(com.gy.smartorder.payment.RefundProcessor::class.java),
         )
     }
 

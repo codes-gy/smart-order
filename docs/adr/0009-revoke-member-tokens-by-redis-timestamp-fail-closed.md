@@ -1,6 +1,6 @@
 # 0009. 로그아웃·탈퇴 시각을 Redis에 두고 그 전에 발급된 회원 토큰을 거부하며, Redis 장애 시에는 거부(fail-closed)한다
 
-- 상태: 채택
+- 상태: 채택 (매장 토큰 부분은 [ADR 0011](0011-revoke-store-admin-tokens-on-logout-and-password-change.md), 기기별 로그아웃은 [ADR 0010](0010-device-sessions-by-refresh-token-jti.md)이 보완)
 - 날짜: 2026-12-05
 
 ## 맥락
