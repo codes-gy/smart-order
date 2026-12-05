@@ -48,6 +48,34 @@ describe("apiClient", () => {
     expect(useAuthStore.getState().tokens?.accessToken).toBe("new-access");
   });
 
+  it("리프레시가 503(인증 상태 확인 불가)이면 세션을 지우지 않고 에러만 넘긴다", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(503, { code: "AUTH_STATE_UNAVAILABLE", message: "잠시 후" }))
+      .mockResolvedValueOnce(jsonResponse(401, { code: "TOKEN_REVOKED", message: "다시 로그인" }));
+
+    await expect(apiRequest("/members/me")).rejects.toMatchObject({ status: 503 });
+    expect(useAuthStore.getState().tokens?.refreshToken).toBe("refresh-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("리프레시도 401이면(로그아웃·탈퇴로 무효화) 세션을 지운다", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: "TOKEN_REVOKED", message: "다시 로그인" }))
+      .mockResolvedValueOnce(jsonResponse(401, { code: "INVALID_REFRESH_TOKEN", message: "무효" }));
+
+    await expect(apiRequest("/members/me")).rejects.toMatchObject({ status: 401 });
+    expect(useAuthStore.getState().tokens).toBeNull();
+  });
+
+  it("원 요청이 401이고 리프레시가 503이면 세션을 지우지 않는다", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: "TOKEN_REVOKED", message: "다시 로그인" }))
+      .mockResolvedValueOnce(jsonResponse(503, { code: "AUTH_STATE_UNAVAILABLE", message: "잠시 후" }));
+
+    await expect(apiRequest("/members/me")).rejects.toMatchObject({ status: 503 });
+    expect(useAuthStore.getState().tokens?.refreshToken).toBe("refresh-1");
+  });
+
   it("store 스코프는 매장 토큰을 쓰고, 401이면 리프레시 없이 매장 세션을 지운다", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(401, { code: "UNAUTHORIZED", message: "만료" }));
 

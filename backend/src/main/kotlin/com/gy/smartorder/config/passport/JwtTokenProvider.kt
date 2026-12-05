@@ -69,6 +69,8 @@ class JwtTokenProvider(
 
     fun getIssuedAt(token: String): Date = parseClaims(token).issuedAt
 
+    fun accessTokenTtlMillis(): Long = accessTokenExpiration
+
     fun refreshTokenTtlMillis(): Long = refreshTokenExpiration
 
     private fun parseClaims(token: String): Claims =

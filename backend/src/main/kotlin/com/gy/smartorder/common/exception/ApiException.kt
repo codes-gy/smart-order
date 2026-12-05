@@ -29,5 +29,8 @@ class ConflictException(
     details: Map<String, List<String>>? = null,
 ) : ApiException(HttpStatus.CONFLICT, code, message, details)
 
+/** 요청을 판단하는 데 필요한 외부 저장소(예: 토큰 무효화 상태를 담은 Redis)에 닿지 못한 경우. */
+class ServiceUnavailableException(code: String, message: String) : ApiException(HttpStatus.SERVICE_UNAVAILABLE, code, message)
+
 /** 요청 횟수 제한을 넘은 경우 (예: SMS 인증번호 발송·검증 남용). */
 class TooManyRequestsException(code: String, message: String) : ApiException(HttpStatus.TOO_MANY_REQUESTS, code, message)

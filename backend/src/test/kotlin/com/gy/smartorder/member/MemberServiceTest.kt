@@ -4,6 +4,11 @@ import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.coupon.CouponRepository
 import com.gy.smartorder.coupon.CouponService
+import com.gy.smartorder.config.passport.TokenRevocationStore
+import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -22,10 +27,24 @@ class MemberServiceTest @Autowired constructor(
     private val em: TestEntityManager,
 ) {
     private lateinit var memberService: MemberService
+    private lateinit var tokenRevocationStore: TokenRevocationStore
 
     @BeforeEach
     fun setUp() {
-        memberService = MemberService(memberRepository, CouponService(couponRepository))
+        tokenRevocationStore = mock(TokenRevocationStore::class.java)
+        memberService = MemberService(memberRepository, CouponService(couponRepository), tokenRevocationStore)
+    }
+
+    @Test
+    fun `탈퇴하면 회원이 비활성화되고 그 전에 발급된 토큰이 모두 무효화된다`() {
+        val id = saveMember()
+
+        memberService.deleteAccount(id)
+
+        em.flush()
+        em.clear()
+        assertThat(memberRepository.findById(id).get().status).isEqualTo(MemberStatus.INACTIVE)
+        verify(tokenRevocationStore).revokeAllIssuedBefore(eq(id), anyLong())
     }
 
     private fun saveMember(stampCount: Int = 0): Long =

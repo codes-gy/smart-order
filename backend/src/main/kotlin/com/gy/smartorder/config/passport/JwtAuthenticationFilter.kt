@@ -13,10 +13,15 @@ import org.springframework.web.filter.OncePerRequestFilter
  * Authorization: Bearer 헤더의 액세스 토큰을 검증해 SecurityContext에 인증 정보를 채워 넣는다.
  * 토큰이 없거나 유효하지 않으면 인증 없이 통과시키고, 이후 `authorizeHttpRequests` 규칙이
  * permitAll이 아닌 경로에 대해 401/403으로 처리하도록 맡긴다.
+ *
+ * 회원 토큰은 로그아웃·탈퇴 시각(TokenRevocationStore, Redis GET 1회) 이전에 발급됐으면 인증하지 않는다.
+ * Redis에 닿지 못해도 인증하지 않는다(fail-closed, docs/adr/0009). 거부 사유는 요청 속성에 남겨
+ * JwtAuthenticationEntryPoint가 401 TOKEN_REVOKED / 503 AUTH_STATE_UNAVAILABLE로 구분해 응답한다.
  */
 @Component
 class JwtAuthenticationFilter(
     private val jwtTokenProvider: JwtTokenProvider,
+    private val tokenRevocationStore: TokenRevocationStore,
 ) : OncePerRequestFilter() {
 
     override fun doFilterInternal(
@@ -32,9 +37,19 @@ class JwtAuthenticationFilter(
         ) {
             val subjectId = jwtTokenProvider.getSubjectId(token)
             val role = jwtTokenProvider.getRole(token) ?: "USER"
-            val authorities = listOf(SimpleGrantedAuthority("ROLE_$role"))
-            val authentication = UsernamePasswordAuthenticationToken(subjectId, null, authorities)
-            SecurityContextHolder.getContext().authentication = authentication
+            // STORE_ADMIN 토큰의 subject는 storeId라 회원 무효화 키(memberId 기준)로 확인하지 않는다.
+            val revocation = if (role == JwtTokenProvider.ROLE_STORE_ADMIN) {
+                null
+            } else {
+                tokenRevocationStore.check(subjectId, jwtTokenProvider.getIssuedAt(token))
+            }
+            if (revocation == TokenRevocationStore.Status.REVOKED || revocation == TokenRevocationStore.Status.UNAVAILABLE) {
+                request.setAttribute(REJECTION_ATTRIBUTE, revocation)
+            } else {
+                val authorities = listOf(SimpleGrantedAuthority("ROLE_$role"))
+                val authentication = UsernamePasswordAuthenticationToken(subjectId, null, authorities)
+                SecurityContextHolder.getContext().authentication = authentication
+            }
         }
 
         filterChain.doFilter(request, response)
@@ -47,5 +62,6 @@ class JwtAuthenticationFilter(
 
     companion object {
         private const val BEARER_PREFIX = "Bearer "
+        val REJECTION_ATTRIBUTE: String = JwtAuthenticationFilter::class.java.name + ".REJECTION"
     }
 }

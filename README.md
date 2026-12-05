@@ -31,6 +31,7 @@
 | 프론트가 전부 mock이라 백엔드를 부른 적이 없고, 토큰 갱신·메뉴 필드·SSE 인증이 백엔드와 어긋났어요 | 실제 API 호출 + 계약 차이는 `mappers.ts` 한 곳에서 ([ADR 0008](docs/adr/0008-frontend-calls-backend-through-mappers.md)) | 프론트 api 모듈로 로컬 백엔드 주문→픽업 계약 테스트 통과, 단위 테스트 13건 ([기록](docs/troubleshooting/frontend-mock-contract-mismatch.md)) |
 | 주문 시 매장 영업 상태·메뉴 소속·숨김 메뉴·옵션 구조를 보지 않았어요 | 409 `STORE_NOT_OPEN`/`ORDER_VALIDATION_FAILED`, 400 `INVALID_OPTIONS` | 테스트 9건 중 8건 실패 → 통과 ([기록](docs/troubleshooting/order-validation-store-menu-options.md)) |
 | 카테고리 `order` 컬럼이 SQL 예약어라 카테고리·메뉴 API가 실제 DB에서 SQL 오류였어요 | 컬럼명 인용(마이그레이션과 일치) | PostgreSQL에 카테고리·메뉴 생성 성공 ([기록](docs/troubleshooting/category-order-reserved-word.md)) |
+| 로그아웃·탈퇴 뒤에도 액세스 토큰이 최대 1시간 동안 통했어요 | 로그아웃·탈퇴 시각을 Redis에 두고 그 전에 발급된 회원 액세스·리프레시 토큰 거부, Redis 장애 시 거부(503) ([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)) | 로그아웃·탈퇴 뒤 `GET /members/me` 200 → 401, Redis 불가 시 503. 회원 요청당 Redis GET 1회(로컬 Docker 평균 0.62~0.74ms) ([기록](docs/troubleshooting/access-token-valid-after-logout.md)) |
 | 그 밖의 2차 수정 | 감사(`@EnableJpaAuditing`), 중복 이름 409, 카카오 `app_id` 확인, JSON-LD 이스케이프, 안 쓰는 의존성 제거 | [감사](docs/troubleshooting/jpa-auditing-not-enabled.md) · [409](docs/troubleshooting/duplicate-name-returns-500.md) · [카카오](docs/troubleshooting/kakao-token-app-id-not-checked.md) · [JSON-LD](docs/troubleshooting/json-ld-script-injection.md) · [의존성(jar 164MB → 88MB)](docs/troubleshooting/unused-dependencies.md) |
 
 ---
@@ -63,7 +64,7 @@
 
 ### 5. Auth / Member / Coupon / Payment
 - 이메일·소셜(카카오 `app_id`/애플 `aud`까지 서버 검증)·SMS OTP 로그인, 매장 POS 로그인(STORE_ADMIN 토큰)
-- JWT 액세스/리프레시 토큰, 로그아웃 시 리프레시 토큰 일괄 무효화(Redis)
+- JWT 액세스/리프레시 토큰, 로그아웃·탈퇴 시 그 전에 발급된 회원 액세스·리프레시 토큰 일괄 무효화(Redis, 회원 요청마다 GET 1회, Redis 장애 시 503)
 - SMS 인증: 코드당 5회 시도, 번호·IP별 발송/검증 한도(Redis). 실제 SMS 벤더는 미연동(로그 mock)
 - 웰컴 쿠폰, 픽업 완료 시 스탬프 적립(10개 = 4,500원 할인), 주문 취소 시 쿠폰·스탬프 복원. 사용·적립은 조건부 UPDATE라 동시 요청에도 한 번만 쓰여요
 - 결제 승인 기록(멱등) — 실제 PG 승인 API 호출과 환불은 미연동
@@ -77,7 +78,7 @@
 | **Language & Framework** | Kotlin 2.3.21, Spring Boot 4.1.0 (Java 25 toolchain), Spring Data JPA | null 안전성과 간결한 DTO(data class). JPA로 도메인 엔티티 중심 설계 |
 | **Security** | Spring Security, JWT(jjwt 0.12.6) | 세션 없는(STATELESS) API, 회원/매장 두 종류 principal을 role 클레임으로 구분 |
 | **Database** | PostgreSQL + Flyway(prod), H2(local/test, `MODE=PostgreSQL`) | 운영은 마이그레이션으로 스키마 관리, 테스트는 외부 DB 없이 실행 |
-| **Cache** | Redis (`StringRedisTemplate`) | SMS 인증번호(3분 TTL), 로그아웃 시점, SMS 요청 한도 카운터. 여러 인스턴스가 상태를 공유해야 하는 값만 둬요 |
+| **Cache** | Redis (`StringRedisTemplate`) | SMS 인증번호(3분 TTL), 로그아웃·탈퇴 시점(회원 토큰 무효화), SMS 요청 한도 카운터. 여러 인스턴스가 상태를 공유해야 하는 값만 둬요 |
 | **Realtime** | SSE (`SseEmitter`) + Redis Pub/Sub | 서버→클라이언트 단방향 상태 알림이라 WebSocket보다 단순. 구독은 서버 메모리, 서버 간 전달은 이미 쓰는 Redis로 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) |
 | **API 문서** | springdoc-openapi 2.8.5 | `/swagger-ui.html`, `/docs` |
 | **Frontend** | Next.js 16, React 19, TypeScript, Tailwind CSS 4, Zustand, TanStack Query, react-hook-form, Vitest | PWA(서비스 워커·매니페스트). 모든 API 함수가 백엔드를 불러요 |
@@ -167,11 +168,13 @@ SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/smartorder SPRING_DATASOU
 SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD=changeme \
 ./gradlew test --tests "*RewardConcurrencyTest" --tests "*OrderFlowIntegrationTest" --tests "*OrderEventAfterCommitTest"
 
-# 서버 두 대 + Redis SSE 전달 (Redis 필요, 없으면 자동으로 건너뜀)
-SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest"
+# 서버 두 대 + Redis SSE 전달, 로그아웃·탈퇴 토큰 무효화 (Redis 필요, 없으면 자동으로 건너뜀)
+SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest" --tests "*TokenRevocationIntegrationTest"
 ```
 
-- 2026-12-05 로컬 결과: 전체 190건 중 **188건 통과, 실패 0, 건너뜀 2**(Redis 필요 테스트, `build/test-results/test/*.xml` 집계). 건너뛴 2건은 Redis 7 컨테이너로 따로 돌려 통과했고, 동시성·통합 테스트 11건은 PostgreSQL 16 컨테이너에서도 통과했어요.
+- 2026-12-05 로컬 결과(3차): 전체 **210건, 실패 0**. Redis 없이 5건 건너뜀(Redis 필요 테스트), `redis:7-alpine` 컨테이너를 `SMARTORDER_IT_REDIS_PORT`로 주면 건너뜀 0.
+
+- 2026-12-05 로컬 결과(2차): 전체 190건 중 **188건 통과, 실패 0, 건너뜀 2**(Redis 필요 테스트, `build/test-results/test/*.xml` 집계). 건너뛴 2건은 Redis 7 컨테이너로 따로 돌려 통과했고, 동시성·통합 테스트 11건은 PostgreSQL 16 컨테이너에서도 통과했어요.
 - 실제 DB로 보는 테스트: `RewardConcurrencyTest`(쿠폰·스탬프 경합), `OrderFlowIntegrationTest`(주문→픽업, 권한 경계 8가지, 멱등성 키 경합, 쿠폰 동시 사용 — 실제 JWT 필터 통과), `OrderEventAfterCommitTest`, `MultiInstanceOrderEventTest`.
 
 ```bash
@@ -184,7 +187,7 @@ NEXT_PUBLIC_API_BASE_URL=http://localhost:8080 E2E_SEED_FILE=./seed.json \
 E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' npx vitest run src/e2e
 ```
 
-- 2026-12-05 로컬 결과: 단위 13건 통과, lint·build 성공, 계약 테스트 1건 통과(PostgreSQL 16 + Redis 7 + 백엔드 jar).
+- 2026-12-05 로컬 결과(3차): 단위 16건 통과(e2e 1건 건너뜀), lint 통과. 2차: 단위 13건 통과, lint·build 성공, 계약 테스트 1건 통과(PostgreSQL 16 + Redis 7 + 백엔드 jar).
 - 부하 테스트: [docs/load-test.md](docs/load-test.md) (k6, Docker).
 - CI: `backend-ci.yml`(`./gradlew build` + PostgreSQL·Redis 서비스로 동시성·통합 테스트), `frontend-ci.yml`(lint + `npm test`), 대상 브랜치 `develop`.
 
@@ -198,7 +201,7 @@ E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' n
 - **결제**: PG 승인 API 호출·환불 미연동. 주문 취소 시 쿠폰·스탬프는 돌려주지만 결제는 그대로예요.
 - **SSE**: Redis Pub/Sub은 메시지를 저장하지 않아, 구독 서버가 잠깐 끊긴 사이 이벤트는 REST 폴링 폴백으로만 메워져요. 동시 구독 수 한계는 미측정이에요. SSE 연결이 끊길 때 Spring Security 비동기 디스패치 `AccessDeniedException`이 ERROR 로그로 찍혀요(응답 영향 없음, 미수정).
 - **waitingOrderCount**: 매장 목록 응답에서 항상 0이에요(집계 미구현).
-- **로그아웃·탈퇴 후 액세스 토큰**: 로그아웃은 리프레시 토큰만 무효화하고, JWT 필터는 회원 상태를 보지 않아 남은 액세스 토큰(최대 1시간)으로 API를 쓸 수 있어요. 요청마다 회원 상태를 조회하거나 TTL을 줄이는 결정이 필요해 2차에서는 고치지 않았어요.
+- **토큰 무효화**([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)): Redis가 회원 인증의 필수 의존성이 됐어요 — Redis에 닿지 못하면 회원 API는 503이에요(공개 조회·매장 토큰은 계속 동작). 로그아웃은 기기별이 아니라 그 회원의 모든 토큰을 끊어요. JWT `iat`가 초 단위라 로그아웃 직후 1초 안에 다시 로그인한 토큰도 거부될 수 있어요. 매장(STORE_ADMIN) 토큰은 무효화 수단이 없어요. 운영 네트워크에서의 Redis 조회 지연은 미측정이에요.
 - **실패 뒤 같은 트랜잭션 재조회**: `AuthService.signup`의 중복 가입 처리도 유니크 제약 실패 뒤 같은 트랜잭션에서 다시 조회해요(주문과 같은 구조, [ADR 0006](docs/adr/0006-idempotent-order-recovery-outside-transaction.md)). 동시 가입 시 409 대신 500이 날 수 있어요(미검증).
 - **프론트**: 브라우저로 화면을 눌러 본 확인은 하지 않았어요(계약 테스트로 대신). 카카오/애플 SDK 미연동이라 소셜 로그인은 실패해요. 결제는 PG 연동 전이라 화면에서 만든 결제 키를 보내요. 메뉴는 카테고리 수만큼 요청해요.
 - **로컬 부하 수치**: 개발 PC 한 대에서 k6·백엔드·DB를 함께 돌린 값이라 운영 성능을 뜻하지 않아요. 병목 지점은 측정하지 않았어요.

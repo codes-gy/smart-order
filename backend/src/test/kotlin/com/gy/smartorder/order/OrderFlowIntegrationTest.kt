@@ -3,6 +3,7 @@ package com.gy.smartorder.order
 import com.gy.smartorder.category.Category
 import com.gy.smartorder.category.CategoryRepository
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.coupon.Coupon
 import com.gy.smartorder.coupon.CouponRepository
 import com.gy.smartorder.member.Member
@@ -16,11 +17,15 @@ import com.gy.smartorder.support.runConcurrently
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.BDDMockito.given
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
@@ -29,6 +34,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.Date
 
 /**
  * 실제 DB(H2, 환경변수로 PostgreSQL) + 실제 JWT 필터·보안 규칙을 거쳐 주문 흐름과 권한 경계, 동시 요청을 본다.
@@ -47,6 +53,11 @@ class OrderFlowIntegrationTest @Autowired constructor(
     private val couponRepository: CouponRepository,
     private val orderRepository: OrderRepository,
 ) {
+    // 이 테스트 프로필엔 Redis가 없다. 회원 토큰 무효화 확인은 무효화 없음(VALID)으로 고정하고,
+    // 실제 Redis로 로그아웃·탈퇴 후 거부되는지는 TokenRevocationRedisIntegrationTest가 본다.
+    @MockitoBean
+    private lateinit var tokenRevocationStore: TokenRevocationStore
+
     private lateinit var store: Store
     private lateinit var otherStore: Store
     private lateinit var menu: Menu
@@ -67,6 +78,8 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
     @BeforeEach
     fun setUp() {
+        given(tokenRevocationStore.check(anyLong(), any(Date::class.java) ?: Date()))
+            .willReturn(TokenRevocationStore.Status.VALID)
         store = newStore("통합 테스트점")
         otherStore = newStore("다른 매장")
         val category = categoryRepository.save(Category(store = store, name = "커피"))

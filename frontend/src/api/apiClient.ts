@@ -49,6 +49,16 @@ async function refreshAccessToken(): Promise<string> {
         body: JSON.stringify({ refreshToken }),
       });
 
+      // 5xx(예: 503 AUTH_STATE_UNAVAILABLE — 백엔드가 Redis에서 로그아웃 여부를 확인하지 못함)는 토큰이 무효라는 뜻이
+      // 아니므로 세션을 지우지 않고 에러만 넘긴다. 401(로그아웃·탈퇴로 무효화, 만료) 같은 4xx만 세션을 지운다.
+      if (response.status >= 500) {
+        const errorBody = await parseJsonSafely<ApiErrorBody>(response);
+        throw new ApiError(response.status, errorBody ?? {
+          code: "REFRESH_UNAVAILABLE",
+          message: "잠시 후 다시 시도해 주세요.",
+        });
+      }
+
       if (!response.ok) {
         useAuthStore.getState().clearSession();
         throw new ApiError(response.status, {

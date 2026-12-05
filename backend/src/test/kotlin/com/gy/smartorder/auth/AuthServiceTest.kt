@@ -4,7 +4,9 @@ import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
+import com.gy.smartorder.common.exception.ServiceUnavailableException
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.member.Member
 import com.gy.smartorder.member.MemberStatus
 import com.gy.smartorder.member.SocialProvider
@@ -26,6 +28,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.ValueOperations
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -73,6 +76,7 @@ class AuthServiceTest {
             passwordEncoder,
             jwtTokenProvider,
             redisTemplate,
+            TokenRevocationStore(redisTemplate, jwtTokenProvider),
             couponService,
             listOf(kakaoTokenVerifier),
         )
@@ -364,6 +368,7 @@ class AuthServiceTest {
         given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
         given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
         given(memberRepository.findById(1L)).willReturn(Optional.of(existing))
+        given(jwtTokenProvider.getIssuedAt(token)).willReturn(Date(1_000L))
         given(valueOperations.get("auth:logout:1")).willReturn(null)
         given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("new-access-token")
 
@@ -410,6 +415,22 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `로그아웃 상태를 Redis에서 확인하지 못하면 리프레시를 거부하고 503을 던진다`() {
+        val token = "refresh-token-redis-down"
+        given(jwtTokenProvider.validateToken(token)).willReturn(true)
+        given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
+        given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member()))
+        given(jwtTokenProvider.getIssuedAt(token)).willReturn(Date(1_000L))
+        given(valueOperations.get("auth:logout:1")).willThrow(RedisConnectionFailureException("down"))
+
+        assertThatThrownBy {
+            authService.refresh(AuthDto.RefreshTokenRequest(refreshToken = token))
+        }.isInstanceOf(ServiceUnavailableException::class.java)
+        verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString())
+    }
+
+    @Test
     fun `탈퇴한 회원의 리프레시 토큰은 거부된다`() {
         val token = "refresh-token-inactive-member"
         given(jwtTokenProvider.validateToken(token)).willReturn(true)
@@ -424,11 +445,12 @@ class AuthServiceTest {
 
     @Test
     fun `로그아웃하면 해당 회원의 로그아웃 시점이 Redis에 기록된다`() {
+        given(jwtTokenProvider.accessTokenTtlMillis()).willReturn(3_600_000L)
         given(jwtTokenProvider.refreshTokenTtlMillis()).willReturn(1_209_600_000L)
 
         authService.logout(1L)
 
-        verify(valueOperations).set(eq("auth:logout:1"), anyString(), any(Duration::class.java))
+        verify(valueOperations).set(eq("auth:logout:1"), anyString(), eq(Duration.ofMillis(1_209_600_000L)))
     }
 
     @Test
