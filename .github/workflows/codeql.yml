@@ -51,7 +51,8 @@ jobs:
         working-directory: backend
         run: |
           chmod +x gradlew
-          ./gradlew compileKotlin compileTestKotlin --no-daemon --no-build-cache
+          # CodeQL 추적 아래에서는 기본 힙(512MB)으로 Kotlin 컴파일이 OOM(GC overhead)이 나서 힙을 늘리고 컴파일러를 Gradle 프로세스 안에서 돌린다.
+          ./gradlew compileKotlin compileTestKotlin --no-daemon --no-build-cache             -Dorg.gradle.jvmargs=-Xmx6g -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
