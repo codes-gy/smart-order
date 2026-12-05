@@ -17,11 +17,12 @@ Redis `INCR` + 첫 증가 때만 `EXPIRE`를 거는 고정 윈도 카운터(`Aut
 |---|---|---|---|---|
 | 번호별 검증 시도 | `sms:auth:attempts:{phone}` | 5번 | 코드 유효시간(3분) | 코드 삭제 + 429 `OTP_ATTEMPTS_EXCEEDED` |
 | IP별 검증 요청 | `sms:verify:ip:{ip}` | 30번 | 1시간 | 429 `SMS_RATE_LIMITED` |
-| 번호별 발송 | `sms:send:phone:{phone}` | 5번 | 1시간 | 429 `SMS_RATE_LIMITED` |
+| 번호별 발송 | `sms:send:phone:{숫자만}` | 5번 | 1시간 | 429 `SMS_RATE_LIMITED` |
 | IP별 발송 | `sms:send:ip:{ip}` | 20번 | 1시간 | 429 `SMS_RATE_LIMITED` |
 
 - 시도 횟수는 코드를 **비교하기 전에** 올려요. 동시 요청이 몰려도 코드 하나당 최대 5번만 비교돼요.
 - 새 코드를 발송하면 시도 횟수를 초기화해요. 발송 자체가 번호당 1시간 5번이라, 한 번호에 대해 1시간에 최대 25번만 맞혀 볼 수 있어요(9천 가지 중).
+- 번호별 발송 키는 하이픈을 뺀 숫자로 만들어요. 입력 형식(`^01[0-9]-?[0-9]{3,4}-?[0-9]{4}$`)이 하이픈을 선택으로 받아, 표기마다 따로 세면 같은 휴대폰에 한도의 4배까지 보낼 수 있었어요(4차 리뷰에서 수정).
 - IP는 `HttpServletRequest.remoteAddr`를 써요. `X-Forwarded-For`는 위조할 수 있어 직접 읽지 않아요.
 
 ## 검토한 대안
