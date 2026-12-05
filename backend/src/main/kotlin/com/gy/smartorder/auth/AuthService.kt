@@ -21,6 +21,7 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
+import java.util.UUID
 
 @Service
 @Transactional(readOnly = true)
@@ -68,6 +69,47 @@ class AuthService(
         tokenRevocationStore.revokeAllIssuedBefore(memberId)
     }
 
+    /**
+     * 기기별 로그아웃: 이 리프레시 토큰의 기기 세션(jti)만 끊는다. 그 세션으로 발급된 액세스 토큰(`sid`)도 함께 거부된다.
+     * 리프레시 토큰을 가진 쪽이 곧 그 기기라서 액세스 토큰 없이도(만료됐어도) 호출할 수 있다.
+     * 서명이 틀렸거나 이미 만료된 토큰은 끊을 세션이 없으므로 아무것도 하지 않는다.
+     * jti가 없는 4차 이전 토큰은 기기를 가려낼 수 없어 그 회원 전체를 로그아웃한다.
+     */
+    fun logoutDevice(refreshToken: String) {
+        if (!jwtTokenProvider.validateToken(refreshToken) ||
+            jwtTokenProvider.getTokenType(refreshToken) != JwtTokenProvider.TOKEN_TYPE_REFRESH
+        ) {
+            return
+        }
+        val sessionId = jwtTokenProvider.getJti(refreshToken)
+        if (sessionId == null) {
+            tokenRevocationStore.revokeAllIssuedBefore(jwtTokenProvider.getSubjectId(refreshToken))
+        } else {
+            tokenRevocationStore.revokeSession(sessionId)
+        }
+    }
+
+    /** 매장 관리자 로그아웃: 지금까지 발급된 이 매장의 매장 토큰을 모두 끊는다(매장 토큰은 기기 구분이 없다, docs/adr/0011). */
+    fun storeLogout(storeId: Long) {
+        tokenRevocationStore.revokeStoreTokensIssuedBefore(storeId)
+    }
+
+    /**
+     * 매장 비밀번호 변경. 현재 비밀번호가 맞아야 하고, 바꾼 뒤 기존 매장 토큰을 모두 끊는다(유출된 비밀번호로 받은 토큰 차단).
+     * Redis 기록이 실패하면 예외로 트랜잭션이 롤백돼 비밀번호도 바뀌지 않는다.
+     */
+    @Transactional
+    fun changeStorePassword(storeId: Long, request: AuthDto.StorePasswordChangeRequest) {
+        val storeAccount = storeAccountRepository.findByStoreId(storeId)
+            ?: throw UnauthorizedException("INVALID_CREDENTIALS", "매장 계정을 찾을 수 없습니다.")
+        if (!passwordEncoder.matches(request.currentPassword, storeAccount.password)) {
+            throw UnauthorizedException("INVALID_CREDENTIALS", "현재 비밀번호가 올바르지 않습니다.")
+        }
+        storeAccount.password = requireNotNull(passwordEncoder.encode(request.newPassword))
+        storeAccountRepository.save(storeAccount)
+        tokenRevocationStore.revokeStoreTokensIssuedBefore(storeId)
+    }
+
     @Transactional
     fun signup(request: AuthDto.SignUpRequest): AuthDto.LoginResponse {
         if (memberRepository.findByEmail(request.email) != null) {
@@ -98,10 +140,7 @@ class AuthService(
 
         val memberId = requireNotNull(member.id)
         couponService.issueWelcomeCoupon(memberId)
-        return AuthDto.LoginResponse(
-            accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),
-            refreshToken = jwtTokenProvider.generateRefreshToken(memberId),
-        )
+        return issueMemberTokens(memberId, member.role.name)
     }
 
     fun login(request: AuthDto.LoginRequest): AuthDto.LoginResponse {
@@ -119,10 +158,7 @@ class AuthService(
         }
 
         val memberId = requireNotNull(member.id)
-        return AuthDto.LoginResponse(
-            accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),
-            refreshToken = jwtTokenProvider.generateRefreshToken(memberId),
-        )
+        return issueMemberTokens(memberId, member.role.name)
     }
 
     @Transactional
@@ -151,10 +187,7 @@ class AuthService(
         issueWelcomeCouponForNewMember(existingMember, memberId)
         return AuthDto.SocialLoginResponse(
             user = AuthDto.AuthUserResponse.from(member, isGuest = false),
-            tokens = AuthDto.LoginResponse(
-                accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),
-                refreshToken = jwtTokenProvider.generateRefreshToken(memberId),
-            ),
+            tokens = issueMemberTokens(memberId, member.role.name),
         )
     }
 
@@ -174,7 +207,9 @@ class AuthService(
         }
 
         val memberId = requireNotNull(member.id)
-        when (tokenRevocationStore.check(memberId, jwtTokenProvider.getIssuedAt(token))) {
+        // jti가 있는 토큰(4차 이후 발급)은 그 기기 세션이 살아 있어야 한다. 없는 토큰은 전체 로그아웃 시각만 본다(docs/adr/0010).
+        val sessionId = jwtTokenProvider.getJti(token)
+        when (tokenRevocationStore.check(memberId, jwtTokenProvider.getIssuedAt(token), sessionId)) {
             TokenRevocationStore.Status.REVOKED ->
                 throw UnauthorizedException("INVALID_REFRESH_TOKEN", "리프레시 토큰이 유효하지 않습니다.")
             // 무효화 여부를 모르면 발급하지 않는다(fail-closed). 401이 아니라 503이라 클라이언트가 토큰을 지우지 않는다.
@@ -183,7 +218,7 @@ class AuthService(
             TokenRevocationStore.Status.VALID -> Unit
         }
         return AuthDto.RefreshResponse(
-            accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),
+            accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name, sessionId),
         )
     }
 
@@ -246,10 +281,7 @@ class AuthService(
         issueWelcomeCouponForNewMember(existingMember, memberId)
         return AuthDto.SocialLoginResponse(
             user = AuthDto.AuthUserResponse.from(member, isGuest = true),
-            tokens = AuthDto.LoginResponse(
-                accessToken = jwtTokenProvider.generateAccessToken(memberId, member.role.name),
-                refreshToken = jwtTokenProvider.generateRefreshToken(memberId),
-            ),
+            tokens = issueMemberTokens(memberId, member.role.name),
         )
     }
 
@@ -271,6 +303,19 @@ class AuthService(
             storeId = storeAccount.storeId.toString(),
             storeName = store.name,
             accessToken = jwtTokenProvider.generateAccessToken(storeAccount.storeId, JwtTokenProvider.ROLE_STORE_ADMIN),
+        )
+    }
+
+    /**
+     * 회원 토큰 쌍을 발급한다. 리프레시 토큰마다 새 기기 세션(jti)을 Redis에 등록하고, 액세스 토큰에도 같은 세션 ID를 넣는다.
+     * 등록에 실패하면 503 — 등록 안 된 리프레시 토큰은 refresh에서 거부되므로 발급해도 쓸 수 없다.
+     */
+    private fun issueMemberTokens(memberId: Long, role: String): AuthDto.LoginResponse {
+        val sessionId = UUID.randomUUID().toString()
+        tokenRevocationStore.registerSession(memberId, sessionId)
+        return AuthDto.LoginResponse(
+            accessToken = jwtTokenProvider.generateAccessToken(memberId, role, sessionId),
+            refreshToken = jwtTokenProvider.generateRefreshToken(memberId, sessionId),
         )
     }
 

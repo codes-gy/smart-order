@@ -48,6 +48,10 @@ class SecurityConfig(
 
             }
             authorizeHttpRequests {
+                // /auth/** 공개 규칙보다 먼저 둔다(먼저 맞는 규칙이 이긴다).
+                authorize(HttpMethod.POST, "/auth/logout-all", hasAnyRole("USER", "ADMIN"))
+                authorize(HttpMethod.POST, "/auth/store-logout", hasRole("STORE_ADMIN"))
+                authorize(HttpMethod.PATCH, "/auth/store-password", hasRole("STORE_ADMIN"))
                 authorize("/auth/**", permitAll)
                 authorize("/swagger-ui/**", permitAll)
                 authorize("/swagger-ui.html", permitAll)

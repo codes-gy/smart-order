@@ -48,6 +48,21 @@ class AuthDto {
         val refreshToken: String
     )
 
+    /** POST /auth/logout 본문(선택). refreshToken을 보내면 그 기기만, 안 보내면(본문 없음) 예전처럼 그 회원 전체를 로그아웃한다. */
+    data class LogoutRequest(
+        val refreshToken: String? = null,
+    )
+
+    /** PATCH /auth/store-password. 새 비밀번호 길이는 회원 비밀번호 규칙(8~20자)과 같다. */
+    data class StorePasswordChangeRequest(
+        @field:NotBlank(message = "현재 비밀번호는 필수입니다.")
+        val currentPassword: String,
+
+        @field:NotBlank(message = "새 비밀번호는 필수입니다.")
+        @field:Size(min = 8, max = 20, message = "비밀번호는 8~20자 사이여야 합니다.")
+        val newPassword: String,
+    )
+
     // frontend AuthTokens와 1:1
     data class LoginResponse(
         val accessToken: String,

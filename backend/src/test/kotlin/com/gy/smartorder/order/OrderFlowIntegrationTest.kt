@@ -78,7 +78,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
     @BeforeEach
     fun setUp() {
-        given(tokenRevocationStore.check(anyLong(), any(Date::class.java) ?: Date()))
+        given(tokenRevocationStore.check(anyLong(), any(Date::class.java) ?: Date(), any()))
             .willReturn(TokenRevocationStore.Status.VALID)
         store = newStore("통합 테스트점")
         otherStore = newStore("다른 매장")
