@@ -1,6 +1,7 @@
 package com.gy.smartorder.common
 
 import com.gy.smartorder.common.exception.ApiException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -45,6 +46,15 @@ class GlobalExceptionHandler {
     fun handleNotReadable(ex: HttpMessageNotReadableException): ResponseEntity<ErrorResponse> =
         ResponseEntity.badRequest()
             .body(ErrorResponse("INVALID_REQUEST_BODY", "요청 본문을 해석할 수 없습니다."))
+
+    /**
+     * 중복 검사(exists) 직후 같은 값이 동시에 저장되면 DB 유니크 제약이 막는다. 서버 오류(500)가 아니라
+     * 상태 충돌이므로 409로 돌려준다.
+     */
+    @ExceptionHandler(DataIntegrityViolationException::class)
+    fun handleDataIntegrity(ex: DataIntegrityViolationException): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(ErrorResponse("DATA_CONFLICT", "이미 처리되었거나 중복된 요청입니다."))
 
     @ExceptionHandler(Exception::class)
     fun handleUnexpected(ex: Exception): ResponseEntity<ErrorResponse> =

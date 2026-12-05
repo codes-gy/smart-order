@@ -19,8 +19,10 @@ spring:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
 
-  kafka:
-    bootstrap-servers: ${KAFKA_SERVER}
+# 주문 상태 SSE 이벤트 전달 방식: redis(여러 서버에 Redis Pub/Sub으로 전달, 기본) | local(이 서버 구독자에게만)
+order:
+  events:
+    relay: ${ORDER_EVENTS_RELAY:redis}
 
 # JWT 설정
 jwt:
@@ -30,6 +32,8 @@ jwt:
 
 # 소셜 로그인 토큰 검증 설정
 oauth:
+  kakao:
+    app-id: ${KAKAO_APP_ID:} # 카카오 개발자 콘솔의 앱 ID(숫자) — 액세스 토큰 정보의 app_id와 대조
   apple:
     client-id: ${APPLE_CLIENT_ID:} # Sign in with Apple Services ID/Bundle ID — 토큰 aud와 대조
 

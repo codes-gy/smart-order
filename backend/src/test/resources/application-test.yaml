@@ -1,7 +1,7 @@
 # ==========================================
 # 테스트 전용 프로필 (`test`)
 # ==========================================
-# `@SpringBootTest`처럼 전체 ApplicationContext를 띄우는 테스트가 로컬 Postgres/Redis/Kafka
+# `@SpringBootTest`처럼 전체 ApplicationContext를 띄우는 테스트가 로컬 Postgres/Redis
 # 없이도 동작하도록, `.env` 플레이스홀더에 의존하지 않고 값을 직접 명시한다.
 spring:
   datasource:
@@ -24,8 +24,10 @@ spring:
       host: localhost
       port: 6379
 
-  kafka:
-    bootstrap-servers: localhost:9092
+# 테스트는 Redis 없이 돈다 — SSE 이벤트를 이 컨텍스트 구독자에게만 전달한다.
+order:
+  events:
+    relay: local
 
 jwt:
   secret: test-jwt-secret-test-jwt-secret-test-jwt-secret
@@ -33,5 +35,7 @@ jwt:
   refresh-token-expiration: 1209600000
 
 oauth:
+  kakao:
+    app-id: "123456"
   apple:
     client-id: test-apple-client-id

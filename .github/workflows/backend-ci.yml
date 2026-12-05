@@ -42,3 +42,59 @@ jobs:
           name: backend-test-results
           path: backend/build/test-results/test/*.xml
           retention-days: 7
+
+  # 실제 PostgreSQL·Redis에서만 의미가 있는 동시성·통합 테스트(쿠폰/스탬프 경합, 멱등성 키 경합, 권한 경계,
+  # 커밋 뒤 SSE, 서버 두 대 Redis Pub/Sub 전달). 기본 build 잡은 H2로 같은 테스트를 이미 돌린다.
+  integration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smartorder
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Concurrency and flow tests on PostgreSQL
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/smartorder
+          SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+          SPRING_DATASOURCE_USERNAME: postgres
+          SPRING_DATASOURCE_PASSWORD: postgres
+        run: >-
+          ./gradlew test
+          --tests '*RewardConcurrencyTest'
+          --tests '*OrderStatusConcurrencyTest'
+          --tests '*OrderFlowIntegrationTest'
+          --tests '*OrderEventAfterCommitTest'
+
+      # 데이터소스 환경변수를 주지 않는다 — 이 테스트는 두 서버가 같은 JVM의 H2를 공유한다.
+      - name: Two-instance SSE relay over Redis
+        env:
+          SMARTORDER_IT_REDIS_PORT: "6379"
+        run: ./gradlew test --tests '*MultiInstanceOrderEventTest'

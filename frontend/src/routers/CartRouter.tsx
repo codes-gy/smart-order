@@ -11,14 +11,15 @@ import { CartSummary } from "@/components/cart/CartSummary";
 import { PackagingSelector } from "@/components/cart/PackagingSelector";
 import { CouponStampSelector } from "@/components/cart/CouponStampSelector";
 import { useCart } from "@/hooks/useCart";
-import { getCouponDiscountAmount, STAMP_REWARD_DISCOUNT } from "@/api/mock/rewardsMock";
+import { useCouponDiscount } from "@/hooks/useCoupons";
+import { STAMP_REWARD_DISCOUNT } from "@/utils/constants";
 
 /** 장바구니(F-03) 페이지 조립 */
 export function CartRouter() {
   const router = useRouter();
   const cart = useCart();
 
-  const couponDiscount = getCouponDiscountAmount(cart.couponId);
+  const couponDiscount = useCouponDiscount(cart.couponId);
   const stampDiscount = cart.useStamp ? STAMP_REWARD_DISCOUNT : 0;
   const total = Math.max(0, cart.subtotal - couponDiscount - stampDiscount);
   const isEmpty = cart.items.length === 0;

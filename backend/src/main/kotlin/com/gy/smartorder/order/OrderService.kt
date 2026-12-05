@@ -1,5 +1,9 @@
 package com.gy.smartorder.order
 
+import org.springframework.context.ApplicationEventPublisher
+import com.gy.smartorder.menu.MenuOptionType
+import com.gy.smartorder.store.Store
+import com.gy.smartorder.store.StoreStatus
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
@@ -10,7 +14,6 @@ import com.gy.smartorder.menu.MenuRepository
 import com.gy.smartorder.store.StoreRepository
 import com.gy.smartorder.coupon.CouponService
 import com.gy.smartorder.member.MemberService
-import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -25,37 +28,33 @@ class OrderService(
     private val orderEventPublisher: OrderEventPublisher,
     private val couponService: CouponService,
     private val memberService: MemberService,
+    private val applicationEventPublisher: ApplicationEventPublisher,
 )
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
     fun validateOrder(req: OrderDto.OrderValidateRequest): OrderDto.OrderValidateResponse {
-        val issues = validateItems(req.items)
+        val store = findOpenStoreOrThrow(req.storeId!!)
+        val issues = validateItems(store.id, req.items)
         return OrderDto.OrderValidateResponse(isValid = issues.isEmpty(), issues = issues)
     }
 
+    /**
+     * 주문을 한 트랜잭션으로 만든다(쿠폰·스탬프 사용 포함). 같은 멱등성 키의 동시 요청과 경합해 실패하면
+     * 예외를 그대로 던지고 트랜잭션은 롤백된다 — 이미 만들어진 주문을 찾아 돌려주는 일은 트랜잭션 밖의
+     * [OrderCreationService]가 한다(실패한 트랜잭션·세션 안에서 다시 조회하면 Hibernate 세션이 깨져 500이 난다).
+     */
     @Transactional
     fun createOrder(
         req: OrderDto.OrderCreateRequest,
-        idempotencyKeyHeader: String?,
+        idempotencyKey: String,
         memberId: Long,
     ): OrderDto.OrderCreateResponse {
-        val idempotencyKey = idempotencyKeyHeader?.takeIf { it.isNotBlank() }
-            ?: req.idempotencyKey?.takeIf { it.isNotBlank() }
-            ?: throw BadRequestException(
-                "IDEMPOTENCY_KEY_REQUIRED",
-                "멱등성 키(X-Idempotency-Key)가 필요합니다.",
-            )
-
         // 같은 키로 이미 만들어진 주문이 있으면 새로 만들지 않고 그대로 재반환한다 (진짜 멱등 동작).
-        orderRepository.findByIdempotencyKey(idempotencyKey)?.let { existing ->
-            return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
-        }
+        findByIdempotencyKey(idempotencyKey, memberId)?.let { return it }
 
-        val storeId = req.storeId!!
-        val store = storeRepository.findByIdOrNull(storeId)
-            ?: throw NotFoundException("STORE_NOT_FOUND", "해당 매장을 찾을 수 없습니다. id=$storeId")
+        val store = findOpenStoreOrThrow(req.storeId!!)
 
-        val issues = validateItems(req.items)
+        val issues = validateItems(store.id, req.items)
         if (issues.isNotEmpty()) {
             throw ConflictException(
                 code = "ORDER_VALIDATION_FAILED",
@@ -90,30 +89,32 @@ class OrderService(
         }
 
         val itemsAmount = order.orderItems.sumOf { it.totalPrice }
-        val (couponDiscount, stampDiscount) = try {
-            val coupon = req.couponId?.let { couponService.redeem(memberId, it) } ?: 0
-            val stamp = if (req.useStamp) memberService.redeemStamp(memberId) else 0
-            coupon to stamp
-        } catch (ex: ConflictException) {
-            // 동일 idempotencyKey로 정확히 동시에 들어온 재요청이 먼저 쿠폰/스탬프를 소비하고 주문까지
-            // 커밋했을 수 있다. 그 경우 COUPON_ALREADY_USED/STAMP_NOT_ENOUGH로 에러를 내는 대신,
-            // 방금 만들어진 그 주문을 멱등하게 반환한다.
-            orderRepository.findByIdempotencyKey(idempotencyKey)?.let { existing ->
-                return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
-            }
-            throw ex
-        }
+        // 같은 키의 동시 요청이 먼저 쿠폰/스탬프를 썼다면 여기서 ConflictException, 주문 저장에서
+        // 유니크 제약(DataIntegrityViolationException)이 난다. 둘 다 OrderCreationService가 처리한다.
+        val couponDiscount = req.couponId?.let { couponService.redeem(memberId, it) } ?: 0
+        val stampDiscount = if (req.useStamp) memberService.redeemStamp(memberId) else 0
         order.totalPrice = (itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0)
 
-        val savedOrder = try {
-            orderRepository.save(order)
-        } catch (ex: DataIntegrityViolationException) {
-            // 동시에 같은 idempotencyKey로 요청이 들어온 경쟁 상태: 새로 만들지 않고 기존 주문을 찾아 반환한다.
-            orderRepository.findByIdempotencyKey(idempotencyKey) ?: throw ex
-        }
+        val savedOrder = orderRepository.save(order)
 
         return OrderDto.OrderCreateResponse(orderId = savedOrder.id.toString(), totalAmount = savedOrder.totalPrice)
     }
+
+    /**
+     * 멱등성 키로 이미 만들어진 주문을 찾는다. 키는 전역 유니크라, 다른 회원이 같은 키로 만든 주문이면
+     * 그 주문을 돌려주지 않고 409로 막는다(남의 주문 번호·금액 노출 방지).
+     */
+    fun findByIdempotencyKey(idempotencyKey: String, memberId: Long): OrderDto.OrderCreateResponse? {
+        val existing = orderRepository.findByIdempotencyKey(idempotencyKey) ?: return null
+        if (existing.memberId != memberId) {
+            throw ConflictException("IDEMPOTENCY_KEY_CONFLICT", "이미 다른 주문에 쓰인 멱등성 키예요. 새 키로 다시 시도해 주세요.")
+        }
+        return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
+    }
+
+    /** 회원 본인의 주문 내역(최신순). 프론트 `OrderHistoryItem[]`과 같은 모양이다 (F-04). */
+    fun getMyOrders(memberId: Long): List<OrderDto.OrderSummaryResponse> =
+        orderRepository.findByMemberIdOrderByCreatedAtDesc(memberId).map { OrderDto.OrderSummaryResponse.from(it) }
 
     /**
      * @param principalId 요청자 식별자 — Member 토큰이면 memberId, STORE_ADMIN 토큰이면 storeId
@@ -139,7 +140,10 @@ class OrderService(
 
     @Transactional
     fun updateOrderStatus(orderId: Long, req: OrderDto.OrderStatusUpdateRequest, principalStoreId: Long): OrderDto.OrderResponse {
-        val order = findOrderOrThrow(orderId)
+        // 잠근 채로 읽는다. 동시에 온 같은 주문의 상태 변경은 앞 트랜잭션이 커밋될 때까지 기다렸다가 바뀐 상태를 보므로
+        // 아래 "같은 상태 재요청"이나 전이 규칙에 걸려, 적립·복원 같은 부수 효과가 주문당 한 번만 일어난다.
+        val order = orderRepository.findByIdForUpdate(orderId)
+            ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
         assertOwnStore(order.store.id, principalStoreId)
         val newStatus = req.status!!
         // 같은 상태로의 재요청(네트워크 재시도 등)은 아무것도 바꾸지 않고 현재 상태를 그대로 돌려준다.
@@ -161,7 +165,8 @@ class OrderService(
         }
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
         orderRepository.flush()
-        orderEventPublisher.publish(orderId, OrderDto.OrderTrackingEvent.from(order))
+        // 구독자에게 바로 보내지 않고 이벤트만 남긴다 — OrderStatusChangedListener가 커밋 뒤에 보낸다.
+        applicationEventPublisher.publishEvent(OrderStatusChangedEvent(orderId, OrderDto.OrderTrackingEvent.from(order)))
         return OrderDto.OrderResponse.from(order)
     }
 
@@ -184,29 +189,47 @@ class OrderService(
         }
     }
 
-    /** 요청한 옵션 choice ID들의 priceDelta 합. 메뉴에 실제로 없는 choice ID는 무시한다. */
+    /** 요청한 옵션 choice ID들의 priceDelta 합. 옵션 구조는 validateItems()에서 이미 검증했다. */
     private fun optionsPriceDelta(menu: Menu, optionChoiceIds: List<Long>): Int =
         menu.optionGroups
             .flatMap { it.choices }
             .filter { choice -> choice.id in optionChoiceIds }
             .sumOf { it.priceDelta }
 
-    private fun validateItems(items: List<OrderDto.OrderItemCreateRequest>): List<OrderDto.OrderIssue> {
+    /**
+     * 매장이 있고 지금 주문을 받는(OPEN) 상태인지 확인한다. 영업 종료(CLOSED)·일시정지(PAUSED) 매장은 409.
+     */
+    private fun findOpenStoreOrThrow(storeId: Long): Store {
+        val store = storeRepository.findByIdOrNull(storeId)
+            ?: throw NotFoundException("STORE_NOT_FOUND", "해당 매장을 찾을 수 없습니다. id=$storeId")
+        if (store.status != StoreStatus.OPEN) {
+            throw ConflictException("STORE_NOT_OPEN", "지금은 주문을 받지 않는 매장이에요.")
+        }
+        return store
+    }
+
+    /**
+     * 메뉴별 판매 가능 여부를 확인해 문제 목록을 돌려준다.
+     * - 없는 메뉴, 다른 매장 메뉴, 숨김(HIDDEN) 메뉴는 "판매하지 않는 메뉴"로, 품절은 SOLD_OUT으로 알린다.
+     * - 옵션 구조(메뉴 소속, 중복, 필수 그룹, 단일 선택)는 화면 상태가 아니라 요청 자체가 잘못된 것이라 400으로 막는다.
+     */
+    private fun validateItems(storeId: Long, items: List<OrderDto.OrderItemCreateRequest>): List<OrderDto.OrderIssue> {
         val issues = mutableListOf<OrderDto.OrderIssue>()
         items.forEach { itemReq ->
             val menuId = itemReq.menuId!!
             val menu = menuRepository.findByIdOrNull(menuId)
-            if (menu == null) {
+            if (menu == null || menu.category.store.id != storeId || menu.status == MenuStatus.HIDDEN) {
                 issues.add(
                     OrderDto.OrderIssue(
                         menuId = menuId.toString(),
-                        menuName = menuId.toString(),
+                        menuName = menu?.name ?: menuId.toString(),
                         reason = OrderDto.OrderIssueReason.SOLD_OUT,
-                        message = "더 이상 판매하지 않는 메뉴예요.",
+                        message = "이 매장에서 판매하지 않는 메뉴예요.",
                     )
                 )
                 return@forEach
             }
+            validateOptionStructure(menu, itemReq.optionChoiceIds)
             if (menu.status == MenuStatus.SOLD_OUT) {
                 issues.add(
                     OrderDto.OrderIssue(
@@ -234,6 +257,31 @@ class OrderService(
             // NOTE: PRICE_CHANGED는 프론트가 라인별 기대 가격을 보내지 않아(현재 계약상) 비교 대상이 없다.
         }
         return issues
+    }
+
+    private fun validateOptionStructure(menu: Menu, optionChoiceIds: List<Long>) {
+        fun invalid(message: String): Nothing = throw BadRequestException("INVALID_OPTIONS", message)
+
+        if (optionChoiceIds.size != optionChoiceIds.toSet().size) {
+            invalid("${menu.name}: 같은 옵션을 두 번 고를 수 없어요.")
+        }
+        val groupByChoiceId = menu.optionGroups
+            .flatMap { group -> group.choices.map { it.id to group } }
+            .toMap()
+        val unknown = optionChoiceIds.filterNot { it in groupByChoiceId }
+        if (unknown.isNotEmpty()) {
+            invalid("${menu.name}: 메뉴에 없는 옵션이에요. id=$unknown")
+        }
+        val selectedCountByGroup = optionChoiceIds.groupingBy { groupByChoiceId.getValue(it).id }.eachCount()
+        menu.optionGroups.forEach { group ->
+            val count = selectedCountByGroup[group.id] ?: 0
+            if (group.required && count == 0) {
+                invalid("${menu.name}: '${group.name}' 옵션을 골라 주세요.")
+            }
+            if (group.type == MenuOptionType.SINGLE && count > 1) {
+                invalid("${menu.name}: '${group.name}' 옵션은 하나만 고를 수 있어요.")
+            }
+        }
     }
 
     private fun findOrderOrThrow(orderId: Long): Order =

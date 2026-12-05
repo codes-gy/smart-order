@@ -22,6 +22,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 @RequestMapping("/orders")
 class OrderController(
     private val orderService: OrderService,
+    private val orderCreationService: OrderCreationService,
 )
 {
     /** 주문 생성 직전 재고/판매상태 재검증 (PRD 3.3, F-03). */
@@ -43,8 +44,16 @@ class OrderController(
         @RequestHeader(value = "X-Idempotency-Key", required = false) idempotencyKeyHeader: String?,
         @Valid @RequestBody req: OrderDto.OrderCreateRequest,
     ): ResponseEntity<OrderDto.OrderCreateResponse> {
-        val res = orderService.createOrder(req, idempotencyKeyHeader, memberId)
+        val res = orderCreationService.createOrder(req, idempotencyKeyHeader, memberId)
         return ResponseEntity.status(HttpStatus.CREATED).body(res)
+    }
+
+    /** 회원 본인의 주문 내역(최신순, F-04). `/orders/{orderId}`보다 구체적인 경로라 먼저 매칭된다. */
+    @GetMapping("/me")
+    fun getMyOrders(
+        @AuthenticationPrincipal memberId: Long,
+    ): ResponseEntity<List<OrderDto.OrderSummaryResponse>> {
+        return ResponseEntity.ok(orderService.getMyOrders(memberId))
     }
 
     /**

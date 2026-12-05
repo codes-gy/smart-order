@@ -1,6 +1,7 @@
 package com.gy.smartorder.menu
 
 import com.gy.smartorder.common.exception.BadRequestException
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.category.Category
@@ -10,6 +11,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
 import org.mockito.ArgumentMatchers.any
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
@@ -110,13 +112,15 @@ class MenuOptionServiceTest {
     }
 
     @Test
-    fun `이미 존재하는 옵션 그룹명이면 IllegalArgumentException을 던진다`() {
+    fun `이미 존재하는 옵션 그룹명이면 409 ConflictException을 던진다`() {
         given(menuRepository.findById(1L)).willReturn(Optional.of(menu()))
         given(menuOptionGroupRepository.existsByMenuIdAndName(1L, "온도")).willReturn(true)
 
         assertThatThrownBy {
             menuOptionService.createOptionGroup(ownerStoreId, 1L, MenuDto.MenuOptionGroupCreateRequest(name = "온도", type = "single"))
-        }.isInstanceOf(IllegalArgumentException::class.java)
+        }.isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_OPTION_GROUP_NAME")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
         verify(menuOptionGroupRepository, never()).save(any(MenuOptionGroup::class.java))
     }
 
@@ -196,13 +200,15 @@ class MenuOptionServiceTest {
     }
 
     @Test
-    fun `이미 존재하는 옵션 선택지명이면 IllegalArgumentException을 던진다`() {
+    fun `이미 존재하는 옵션 선택지명이면 409 ConflictException을 던진다`() {
         given(menuOptionGroupRepository.findById(10L)).willReturn(Optional.of(optionGroup()))
         given(menuOptionChoiceRepository.existsByOptionGroupIdAndLabel(10L, "아이스")).willReturn(true)
 
         assertThatThrownBy {
             menuOptionService.createOptionChoice(ownerStoreId, 10L, MenuDto.MenuOptionChoiceCreateRequest(label = "아이스"))
-        }.isInstanceOf(IllegalArgumentException::class.java)
+        }.isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_OPTION_CHOICE_LABEL")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
         verify(menuOptionChoiceRepository, never()).save(any(MenuOptionChoice::class.java))
     }
 

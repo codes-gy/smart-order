@@ -36,26 +36,28 @@ class CouponService(
             .findByMemberIdAndUsedAtIsNullAndExpiresAtAfterOrderByExpiresAtAsc(memberId, LocalDateTime.now())
             .map { CouponDto.CouponResponse.from(it) }
 
-    /** 주문 생성 시 쿠폰을 소비하고 할인액을 반환한다. 본인 소유가 아니거나 이미 쓴 쿠폰, 만료된 쿠폰은 거부한다. */
+    /**
+     * 주문 생성 시 쿠폰을 소비하고 할인액을 반환한다. 본인 소유가 아니거나 이미 쓴 쿠폰, 만료된 쿠폰은 거부한다.
+     * 사용 처리는 조건부 UPDATE(markUsedIfAvailable) 한 문장으로 해서, 동시에 같은 쿠폰을 써도 1건만 성공한다.
+     */
     @Transactional
     fun redeem(memberId: Long, couponId: Long): Int {
         val coupon = couponRepository.findByIdAndMemberId(couponId, memberId)
             ?: throw NotFoundException("COUPON_NOT_FOUND", "해당 쿠폰을 찾을 수 없습니다. id=$couponId")
 
-        if (coupon.isUsed) {
-            throw ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요.")
+        if (couponRepository.markUsedIfAvailable(couponId, memberId, LocalDateTime.now()) == 1) {
+            return coupon.discountAmount
         }
-        if (coupon.isExpired) {
+        // 갱신되지 않은 이유를 알려 준다. 읽을 때는 미사용이었는데 실패했다면 동시 요청이 먼저 쓴 것이다.
+        if (!coupon.isUsed && coupon.isExpired) {
             throw BadRequestException("COUPON_EXPIRED", "만료된 쿠폰이에요.")
         }
-
-        coupon.markUsed()
-        return coupon.discountAmount
+        throw ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요.")
     }
 
     /** 주문 취소 시 그 주문에 쓴 쿠폰을 다시 쓸 수 있게 되돌린다. 쿠폰이 없어졌으면 되돌릴 대상이 없으므로 무시한다. */
     @Transactional
     fun restore(memberId: Long, couponId: Long) {
-        couponRepository.findByIdAndMemberId(couponId, memberId)?.markUnused()
+        couponRepository.markUnusedIfUsed(couponId, memberId)
     }
 }

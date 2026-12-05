@@ -33,7 +33,8 @@ export function StoreAdminDashboardRouter() {
   const clearStoreSession = useAuthStore((state) => state.clearStoreSession);
   const [tab, setTab] = useState<DashboardTab>("orders");
 
-  const storeId = storeSession?.storeId ?? "store-1";
+  // 매장 세션이 없으면 조회하지 않는다(각 훅이 storeId가 비면 비활성화).
+  const storeId = storeSession?.storeId ?? "";
   const orders = useStoreAdminOrders(storeId);
   const menu = useStoreAdminMenu(storeId);
 

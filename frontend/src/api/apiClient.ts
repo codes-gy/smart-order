@@ -11,10 +11,16 @@ export interface RequestConfig<TBody = never> {
   idempotent?: boolean;
   /** true면 Authorization 헤더를 붙이지 않는다 (로그인/SMS 인증 등 인증 전 호출) */
   skipAuth?: boolean;
+  /**
+   * 어떤 세션의 토큰을 쓸지. "member"(기본)는 고객 토큰 + 401 시 Silent Refresh,
+   * "store"는 매장(POS) 토큰을 쓰고 리프레시 토큰이 없어 401이면 매장 세션을 지운다.
+   */
+  scope?: "member" | "store";
   signal?: AbortSignal;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+/** 백엔드 주소. 끝의 `/`는 떼어 경로와 이어 붙인다. 비우면 같은 오리진으로 요청한다. */
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/+$/, "");
 
 let refreshInFlight: Promise<string> | null = null;
 
@@ -36,9 +42,11 @@ async function refreshAccessToken(): Promise<string> {
         throw new ApiError(401, { code: "NO_REFRESH_TOKEN", message: "세션이 만료되었습니다. 다시 로그인해주세요." });
       }
 
+      // 백엔드 계약(AuthDto.RefreshTokenRequest): 리프레시 토큰은 헤더가 아니라 JSON body의 refreshToken으로 보낸다.
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${refreshToken}` },
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
       });
 
       if (!response.ok) {
@@ -78,11 +86,17 @@ function buildHeaders<TBody>(config: RequestConfig<TBody>): Record<string, strin
   }
 
   if (!config.skipAuth) {
-    const accessToken = useAuthStore.getState().tokens?.accessToken;
+    const accessToken = currentAccessToken(config.scope);
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   }
 
   return headers;
+}
+
+/** scope에 맞는 현재 액세스 토큰. SSE(fetch 스트림)처럼 apiRequest를 거치지 않는 호출에서도 쓴다. */
+export function currentAccessToken(scope: RequestConfig["scope"] = "member"): string | undefined {
+  const state = useAuthStore.getState();
+  return scope === "store" ? state.storeSession?.accessToken : state.tokens?.accessToken;
 }
 
 async function performFetch<TBody>(
@@ -106,21 +120,22 @@ async function performFetch<TBody>(
 }
 
 /**
- * 실제 백엔드 연동용 공통 fetch 래퍼.
- * 현재 단계(Mock)에서는 각 도메인 api 모듈이 src/api/mock/* 에 직접 위임하고 있어
- * 이 함수는 아직 실호출되지 않지만, 연동 시점에 도메인 api 함수 본문만
- * `apiRequest(...)` 호출로 바꾸면 되도록 최종 인터페이스에 맞춰 구현해두었다.
+ * 백엔드(NEXT_PUBLIC_API_BASE_URL) 공통 fetch 래퍼. 모든 도메인 api 모듈이 이 함수로 실제 API를 호출한다.
+ * 401이면 고객 세션은 /auth/refresh로 한 번 갱신 후 재시도하고, 매장 세션은 세션을 지우고 에러를 낸다.
  */
 export async function apiRequest<TResponse, TBody = never>(
   path: string,
   config: RequestConfig<TBody> = {},
 ): Promise<TResponse> {
-  const { method = "GET", body, signal, skipAuth } = config;
+  const { method = "GET", body, signal, skipAuth, scope = "member" } = config;
   const headers = buildHeaders(config);
 
   let response = await performFetch(path, method, headers, body, signal);
 
-  if (response.status === 401 && !skipAuth) {
+  if (response.status === 401 && !skipAuth && scope === "store") {
+    // 매장 세션은 리프레시 토큰이 없다(재로그인 방식) — 만료된 세션을 지워 로그인 화면으로 보낸다.
+    useAuthStore.getState().clearStoreSession();
+  } else if (response.status === 401 && !skipAuth) {
     const newAccessToken = await refreshAccessToken();
     const retryHeaders = { ...headers, Authorization: `Bearer ${newAccessToken}` };
     response = await performFetch(path, method, retryHeaders, body, signal);

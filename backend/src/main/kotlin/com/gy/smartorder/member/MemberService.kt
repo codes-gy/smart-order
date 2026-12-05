@@ -1,5 +1,6 @@
 package com.gy.smartorder.member
 
+import java.time.LocalDateTime
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.auth.AuthDto
@@ -37,34 +38,33 @@ class MemberService(
         )
     }
 
-    /** 주문이 픽업 완료(PICKED_UP) 상태가 될 때 1개 적립된다. */
+    /** 주문이 픽업 완료(PICKED_UP) 상태가 될 때 1개 적립된다. DB에서 바로 +1 해서 동시 적립이 사라지지 않는다. */
     @Transactional
     fun earnStamp(memberId: Long) {
-        getMember(memberId).earnStamp()
+        if (memberRepository.addStamps(memberId, 1, LocalDateTime.now()) == 0) {
+            throw NotFoundException("MEMBER_NOT_FOUND", "회원 정보를 찾을 수 없습니다.")
+        }
     }
 
     /**
      * 주문 생성 시 스탬프 리워드를 소비하고 할인액을 반환한다. 목표치(10개)를 채우지 못했으면 거부한다.
-     * 동시 요청 레이스로 그새 다른 요청이 먼저 리셋했을 수도 있는 상태 변화라 Coupon의 "이미 사용됨"과
-     * 동일하게 ConflictException으로 던져, 호출부(OrderService)가 멱등 재조회로 처리할 수 있게 한다.
+     * "10개 이상일 때만 10개 빼기"를 조건부 UPDATE 한 문장으로 해서, 동시에 여러 주문이 써도 1건만 성공한다.
+     * 실패는 Coupon의 "이미 사용됨"과 같은 ConflictException이라 호출부(OrderService)가 멱등 재조회로 처리할 수 있다.
+     * 10개를 넘게 모은 회원은 초과분이 남는다(예전에는 0으로 리셋해 초과분이 사라졌다).
      */
     @Transactional
     fun redeemStamp(memberId: Long): Int {
-        val member = getMember(memberId)
-        if (member.stampCount < STAMP_GOAL) {
-            throw ConflictException("STAMP_NOT_ENOUGH", "스탬프가 아직 다 모이지 않았어요.")
+        if (memberRepository.useStampsIfEnough(memberId, STAMP_GOAL, LocalDateTime.now()) == 1) {
+            return STAMP_REWARD_DISCOUNT
         }
-        member.redeemStamp()
-        return STAMP_REWARD_DISCOUNT
+        getMember(memberId)
+        throw ConflictException("STAMP_NOT_ENOUGH", "스탬프가 아직 다 모이지 않았어요.")
     }
 
-    /**
-     * 주문 취소 시 그 주문에서 쓴 스탬프 리워드를 되돌린다. redeemStamp()는 개수를 0으로 리셋하므로
-     * 정확한 이전 값은 남아 있지 않다 — 리워드 한 번에 필요한 목표치(10개)만큼 다시 더한다.
-     */
+    /** 주문 취소 시 그 주문에서 쓴 스탬프 리워드(목표치 10개)를 되돌린다. 사용 때 정확히 10개를 뺐으므로 그대로 더한다. */
     @Transactional
     fun restoreStamp(memberId: Long) {
-        getMember(memberId).restoreStamp(STAMP_GOAL)
+        memberRepository.addStamps(memberId, STAMP_GOAL, LocalDateTime.now())
     }
 
     // 즐겨찾기 도메인 미구현 상태라 항상 빈 배열 반환 (PROGRESS.md 4절 6번 항목).
