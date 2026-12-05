@@ -45,6 +45,8 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     //DB Migration (prod 전용, local/test는 H2 ddl-auto 사용)
+    // Boot 4는 자동 구성이 모듈로 나뉘어, 이 스타터가 없으면 spring.flyway.enabled=true여도 마이그레이션이 돌지 않는다.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
 
