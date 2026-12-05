@@ -10,7 +10,7 @@
 | 1 | #32 → develop | 충돌 없음 | merge 뒤 GitHub가 #33의 base를 develop으로 바꿔요 |
 | 2 | #33 → develop | 충돌 없음 | |
 | 3 | #34 → develop | 충돌 없음 | |
-| 4 | 4차 PR → develop | 충돌 없음(예상) | 아래 "배포 전 설정" 확인 |
+| 4 | 4차 PR(`improve/phase4`) → develop | 충돌 없음(예상) | 아래 "배포 전 설정" 확인. `.github/dependabot.yml`은 #22와 바이트까지 같아요 |
 | 5 | #21 (next 16.4.6, npm audit fix) | 우리 스택 위에 충돌 없음 | |
 | 6 | #30 (zod 4, base #21) | 충돌 없음 | 우리 스택 + #21 + #30 + #22 합친 상태에서 `npm ci`·`npm test`(16 통과, e2e 1 건너뜀)·`npm run lint`·`tsc --noEmit` 통과 확인 |
 | 7 | #22 (dependabot.yml) | 충돌 없음 | 4차 PR이 같은 내용의 파일을 넣어요(바이트 동일 → add/add 충돌 없음). 4차 PR이 먼저 merge되면 #22는 닫아도 돼요 |
@@ -50,4 +50,10 @@ develop + #20 위에 #32만 올려도 `README.md`, `OrderService.kt`가 충돌�
 | `server.forward-headers-strategy` + 신뢰할 프록시 | 리버스 프록시 뒤에선 `remoteAddr`가 프록시 IP라 SMS IP 한도가 모든 사용자에게 함께 걸려요(ADR 0002) | #32 |
 | 첫 ADMIN 계정 | `POST /stores`가 ADMIN 전용이 됐어요. ADMIN을 만드는 API는 없어 DB에서 role을 바꿔야 해요 | #32 |
 | 프론트 `NEXT_PUBLIC_API_BASE_URL` | mock을 걷어내고 실제 백엔드를 불러요 | #33 |
+| **Flyway가 이제 실제로 돌아요** | 4차 PR이 `spring-boot-starter-flyway`를 넣기 전까지 prod 마이그레이션은 실행되지 않았어요. 운영 DB가 이미 있고 `flyway_schema_history`가 없으면 첫 기동에서 V1을 다시 만들려다 실패해요 → 운영 DB 상태를 먼저 보고, 필요하면 `spring.flyway.baseline-on-migrate=true` + `baseline-version=1`로 V2부터 적용 | 4차 |
+| Flyway `V2__payment_refund_state.sql` | 결제 환불 상태 컬럼. 엔티티와 같이 배포해야 `validate`가 통과해요 | 4차 |
+| `METRICS_TOKEN` | 비어 있으면 `/actuator/prometheus`는 아무도 못 읽어요. 스크레이퍼에 같은 값을 Bearer로 설정 | 4차 |
+| `PAYMENT_GATEWAY` (기본 `fake`) | 실제 PG 어댑터가 없어요. 운영에서 가짜 환불이 돈다는 뜻이라, 실제 PG 연동 전에는 결제·환불이 실제로 일어나지 않아요 | 4차 |
+| `LOG_FORMAT` (선택, 기본 `ecs`) | prod 콘솔 로그가 한 줄 JSON으로 바뀌어요. 로그 수집 쪽 파서 확인 | 4차 |
+| 매장 토큰도 Redis 확인 | Redis 장애 시 POS(매장 API)도 503. 4차 이전 발급 회원 토큰은 기기별 로그아웃이 안 돼요(최대 14일) | 4차 |
 | CI | `pull_request` 트리거에 `improve/**` 추가(쌓인 PR에서도 실행). 배포 잡은 없어요. Vercel 미리보기 배포는 GitHub 앱 연동이라 워크플로와 별개예요 | 4차 리뷰 |

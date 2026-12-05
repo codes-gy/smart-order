@@ -90,6 +90,8 @@ jobs:
           ./gradlew test
           --tests '*RewardConcurrencyTest'
           --tests '*OrderStatusConcurrencyTest'
+          --tests '*RefundOnCancelTest'
+          --tests '*StoreDistanceSearchTest'
           --tests '*OrderFlowIntegrationTest'
           --tests '*OrderEventAfterCommitTest'
 
@@ -103,4 +105,13 @@ jobs:
       - name: Token revocation over Redis
         env:
           SMARTORDER_IT_REDIS_PORT: "6379"
-        run: ./gradlew test --tests '*TokenRevocationIntegrationTest'
+        run: ./gradlew test --tests '*TokenRevocationIntegrationTest' --tests '*SessionLogoutIntegrationTest'
+
+      # prod처럼 Flyway 마이그레이션으로 빈 DB를 만들고 Hibernate validate로 엔티티와 맞는지 본다.
+      - name: Flyway migrations match entities
+        env:
+          PGPASSWORD: postgres
+          SMARTORDER_IT_FLYWAY_URL: jdbc:postgresql://localhost:5432/smartorder_flyway
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE smartorder_flyway"
+          ./gradlew test --tests '*FlywaySchemaValidationTest'
