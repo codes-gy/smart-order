@@ -141,11 +141,23 @@ class OrderService(
     fun updateOrderStatus(orderId: Long, req: OrderDto.OrderStatusUpdateRequest, principalStoreId: Long): OrderDto.OrderResponse {
         val order = findOrderOrThrow(orderId)
         assertOwnStore(order.store.id, principalStoreId)
-        // 이전 상태가 이미 PICKED_UP이면(상태 업데이트 재요청 등) 중복 적립하지 않는다.
-        val justPickedUp = order.status != OrderStatus.PICKED_UP && req.status == OrderStatus.PICKED_UP
-        order.updateStatus(req.status!!)
-        if (justPickedUp) {
-            memberService.earnStamp(order.memberId)
+        val newStatus = req.status!!
+        // 같은 상태로의 재요청(네트워크 재시도 등)은 아무것도 바꾸지 않고 현재 상태를 그대로 돌려준다.
+        if (order.status == newStatus) {
+            return OrderDto.OrderResponse.from(order)
+        }
+        if (!order.status.canTransitionTo(newStatus)) {
+            throw ConflictException(
+                "INVALID_TRANSITION",
+                "${order.status} 상태의 주문은 $newStatus 상태로 바꿀 수 없어요.",
+            )
+        }
+        order.updateStatus(newStatus)
+        when (newStatus) {
+            // 전이 규칙상 PICKED_UP에는 READY에서 한 번만 들어올 수 있어 적립도 주문당 한 번이다.
+            OrderStatus.PICKED_UP -> memberService.earnStamp(order.memberId)
+            OrderStatus.CANCELLED -> restoreRewards(order)
+            else -> Unit
         }
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
         orderRepository.flush()
@@ -162,6 +174,14 @@ class OrderService(
         val order = findOrderOrThrow(orderId)
         assertOrderAccess(order, principalId, isStoreAdmin)
         return orderEventPublisher.subscribe(orderId, OrderDto.OrderTrackingEvent.from(order))
+    }
+
+    /** 취소된 주문에서 쓴 쿠폰·스탬프 리워드를 되돌린다. 결제 취소(PG 환불)는 아직 연동돼 있지 않다. */
+    private fun restoreRewards(order: Order) {
+        order.couponId?.let { couponService.restore(order.memberId, it) }
+        if (order.useStamp) {
+            memberService.restoreStamp(order.memberId)
+        }
     }
 
     /** 요청한 옵션 choice ID들의 priceDelta 합. 메뉴에 실제로 없는 choice ID는 무시한다. */

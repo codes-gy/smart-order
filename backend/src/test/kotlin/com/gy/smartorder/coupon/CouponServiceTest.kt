@@ -108,4 +108,14 @@ class CouponServiceTest {
         assertThatThrownBy { couponService.redeem(memberId = 1L, couponId = 1L) }
             .isInstanceOf(BadRequestException::class.java)
     }
+
+    @Test
+    fun `주문 취소로 쿠폰을 되돌리면 다시 사용할 수 있는 상태가 된다`() {
+        val used = coupon(usedAt = LocalDateTime.now())
+        given(couponRepository.findByIdAndMemberId(1L, 1L)).willReturn(used)
+
+        couponService.restore(1L, 1L)
+
+        assertThat(used.isUsed).isFalse()
+    }
 }

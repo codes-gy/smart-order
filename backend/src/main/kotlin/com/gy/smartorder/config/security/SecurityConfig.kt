@@ -61,8 +61,11 @@ class SecurityConfig(
                 // 매장 목록/상세 조회(PRD B)는 로그인 전 고객도 매장을 둘러볼 수 있어야 해서 공개.
                 authorize(HttpMethod.GET, "/stores/**", permitAll)
 
+                // 매장 생성은 STORE_ADMIN 계정(storeCode/비밀번호)까지 함께 발급하므로 플랫폼 관리자(ADMIN)만 허용.
+                // 규칙이 없으면 anyRequest authenticated에 걸려 SMS 게스트 회원도 매장·관리자 계정을 만들 수 있었다.
+                authorize(HttpMethod.POST, "/stores", hasRole("ADMIN"))
+
                 // 매장 정보 변경은 해당 매장 로그인(POST /auth/store-login)으로 발급된 STORE_ADMIN 토큰만 허용.
-                // 매장 생성(POST)은 범위 밖 — PROGRESS.md 4절 5번 참고.
                 authorize(HttpMethod.PATCH, "/stores/**", hasRole("STORE_ADMIN"))
 
                 // 카테고리/메뉴/메뉴 옵션 변경도 매장 정보 변경과 동일하게 STORE_ADMIN 토큰만 허용.
@@ -87,6 +90,12 @@ class SecurityConfig(
                 // principal(storeId)과 대조해 다른 매장 주문에는 접근 못하게 한다 (2026-09 보안 점검).
                 authorize(HttpMethod.PATCH, "/orders/*/status", hasRole("STORE_ADMIN"))
                 authorize(HttpMethod.GET, "/orders/store/**", hasRole("STORE_ADMIN"))
+
+                // principal을 memberId로 쓰는 회원 전용 API는 회원 토큰(USER/ADMIN)만 허용.
+                // STORE_ADMIN 토큰의 subject는 storeId라, 막지 않으면 같은 번호의 회원으로 동작해 버린다.
+                authorize("/members/**", hasAnyRole("USER", "ADMIN"))
+                authorize(HttpMethod.POST, "/orders", hasAnyRole("USER", "ADMIN"))
+                authorize("/payments/**", hasAnyRole("USER", "ADMIN"))
 
                 authorize(anyRequest, authenticated)
             }

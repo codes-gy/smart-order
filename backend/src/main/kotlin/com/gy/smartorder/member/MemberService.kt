@@ -58,6 +58,15 @@ class MemberService(
         return STAMP_REWARD_DISCOUNT
     }
 
+    /**
+     * 주문 취소 시 그 주문에서 쓴 스탬프 리워드를 되돌린다. redeemStamp()는 개수를 0으로 리셋하므로
+     * 정확한 이전 값은 남아 있지 않다 — 리워드 한 번에 필요한 목표치(10개)만큼 다시 더한다.
+     */
+    @Transactional
+    fun restoreStamp(memberId: Long) {
+        getMember(memberId).restoreStamp(STAMP_GOAL)
+    }
+
     // 즐겨찾기 도메인 미구현 상태라 항상 빈 배열 반환 (PROGRESS.md 4절 6번 항목).
     fun getFavorites(memberId: Long): List<MemberDto.FavoriteStoreResponse> {
         getMember(memberId)

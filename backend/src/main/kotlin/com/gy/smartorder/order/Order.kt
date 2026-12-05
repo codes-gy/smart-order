@@ -31,7 +31,21 @@ enum class OrderStatus {
     PREPARING,  // 조리 중
     READY,      // 조리 완료 (픽업 대기)
     PICKED_UP,  // 픽업 완료
-    CANCELLED   // 주문 취소
+    CANCELLED;  // 주문 취소
+
+    /**
+     * 허용된 다음 상태. 한 단계씩만 앞으로 가고, 취소는 조리가 끝나기 전(PENDING/ACCEPTED/PREPARING)까지만 된다.
+     * PICKED_UP·CANCELLED는 끝 상태라 어디로도 못 간다 — 되돌리기를 막아야 픽업 완료 적립이 반복되지 않는다.
+     */
+    fun canTransitionTo(next: OrderStatus): Boolean = next in allowedNext()
+
+    private fun allowedNext(): Set<OrderStatus> = when (this) {
+        PENDING -> setOf(ACCEPTED, CANCELLED)
+        ACCEPTED -> setOf(PREPARING, CANCELLED)
+        PREPARING -> setOf(READY, CANCELLED)
+        READY -> setOf(PICKED_UP)
+        PICKED_UP, CANCELLED -> emptySet()
+    }
 }
 
 /** 포장 방식. 프론트 `cart.types.ts`의 PackagingType과 값을 맞춘다. */

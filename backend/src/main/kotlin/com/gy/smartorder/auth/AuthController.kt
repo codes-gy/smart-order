@@ -3,6 +3,7 @@ package com.gy.smartorder.auth
 import com.gy.smartorder.config.passport.JwtTokenProvider
 import com.gy.smartorder.auth.AuthDto
 import com.gy.smartorder.auth.AuthService
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -54,13 +55,19 @@ class AuthController(
     }
 
     @PostMapping("/sms/send")
-    fun sendSms(@Valid @RequestBody req: AuthDto.SendSmsRequest): ResponseEntity<AuthDto.SendSmsResponse> {
-        return ResponseEntity.ok(authService.sendSms(req))
+    fun sendSms(
+        @Valid @RequestBody req: AuthDto.SendSmsRequest,
+        httpRequest: HttpServletRequest,
+    ): ResponseEntity<AuthDto.SendSmsResponse> {
+        return ResponseEntity.ok(authService.sendSms(req, httpRequest.remoteAddr))
     }
 
     @PostMapping("/sms/verify")
-    fun verifySms(@Valid @RequestBody req: AuthDto.VerifySmsRequest): ResponseEntity<AuthDto.SocialLoginResponse> {
-        return ResponseEntity.ok(authService.verifySms(req))
+    fun verifySms(
+        @Valid @RequestBody req: AuthDto.VerifySmsRequest,
+        httpRequest: HttpServletRequest,
+    ): ResponseEntity<AuthDto.SocialLoginResponse> {
+        return ResponseEntity.ok(authService.verifySms(req, httpRequest.remoteAddr))
     }
 
     // frontend authApi.storeLogin()이 apiClient로 교체될 때 연동될 엔드포인트

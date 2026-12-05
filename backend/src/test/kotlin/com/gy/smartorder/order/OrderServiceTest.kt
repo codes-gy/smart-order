@@ -265,4 +265,87 @@ class OrderServiceTest {
 
         verify(memberService, never()).earnStamp(anyLong())
     }
+
+    private fun updateStatus(order: Order, to: com.gy.smartorder.order.OrderStatus) {
+        given(orderRepository.findById(order.id)).willReturn(java.util.Optional.of(order))
+        orderService.updateOrderStatus(order.id, OrderDto.OrderStatusUpdateRequest(status = to), principalStoreId = 1L)
+    }
+
+    @Test
+    fun `PICKED_UP에서 READY로 되돌릴 수 없어 스탬프를 반복 적립할 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.READY) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "INVALID_TRANSITION")
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.PICKED_UP)
+        verify(memberService, never()).earnStamp(anyLong())
+    }
+
+    @Test
+    fun `단계를 건너뛰어 PENDING에서 바로 PICKED_UP으로 바꿀 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.PICKED_UP) }
+            .isInstanceOf(ConflictException::class.java)
+
+        verify(memberService, never()).earnStamp(anyLong())
+    }
+
+    @Test
+    fun `취소된 주문은 다른 상태로 바꿀 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.ACCEPTED) }
+            .isInstanceOf(ConflictException::class.java)
+    }
+
+    @Test
+    fun `픽업 완료된 주문은 취소할 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED) }
+            .isInstanceOf(ConflictException::class.java)
+        verify(couponService, never()).restore(anyLong(), anyLong())
+    }
+
+    @Test
+    fun `주문을 취소하면 사용한 쿠폰과 스탬프를 되돌린다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.ACCEPTED).apply {
+            couponId = 10L
+            useStamp = true
+        }
+
+        updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.CANCELLED)
+        verify(couponService).restore(1L, 10L)
+        verify(memberService).restoreStamp(1L)
+    }
+
+    @Test
+    fun `쿠폰 스탬프를 쓰지 않은 주문을 취소하면 되돌릴 것이 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        verify(couponService, never()).restore(anyLong(), anyLong())
+        verify(memberService, never()).restoreStamp(anyLong())
+    }
+
+    @Test
+    fun `정상 순서 PENDING ACCEPTED PREPARING READY PICKED_UP은 모두 허용되고 적립은 한 번이다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        listOf(
+            com.gy.smartorder.order.OrderStatus.ACCEPTED,
+            com.gy.smartorder.order.OrderStatus.PREPARING,
+            com.gy.smartorder.order.OrderStatus.READY,
+            com.gy.smartorder.order.OrderStatus.PICKED_UP,
+        ).forEach { updateStatus(order, it) }
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.PICKED_UP)
+        verify(memberService).earnStamp(1L)
+    }
 }

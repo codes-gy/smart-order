@@ -122,6 +122,10 @@ class Member(
         this.stampCount = 0
     }
 
+    fun restoreStamp(amount: Int) {
+        this.stampCount += amount
+    }
+
     // email/social이 모두 없다는 것은 SMS 인증만으로 provision된 비회원(게스트) 계정이라는 뜻이다.
     val isGuest: Boolean
         get() = email == null && socialProvider == null

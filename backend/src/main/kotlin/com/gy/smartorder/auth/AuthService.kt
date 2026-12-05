@@ -2,6 +2,7 @@ package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtTokenProvider
 import com.gy.smartorder.member.Member
@@ -40,6 +41,18 @@ class AuthService(
         private val SMS_CODE_TTL: Duration = Duration.ofMinutes(3)
         private val PHONE_NUMBER_REGEX = Regex("^01[0-9]-?[0-9]{3,4}-?[0-9]{4}$")
         private const val LOGOUT_KEY_PREFIX = "auth:logout:"
+
+        // SMS OTP 남용 방지. 4자리(9천 가지) 코드라 시도 횟수를 제한하지 않으면 자동화로 맞힐 수 있다.
+        // 번호당 코드 1개에 최대 5번까지만 비교하고, 발송은 번호·IP별로 1시간 한도를 둔다.
+        private const val SMS_ATTEMPTS_KEY_PREFIX = "sms:auth:attempts:"
+        private const val SMS_SEND_PHONE_KEY_PREFIX = "sms:send:phone:"
+        private const val SMS_SEND_IP_KEY_PREFIX = "sms:send:ip:"
+        private const val SMS_VERIFY_IP_KEY_PREFIX = "sms:verify:ip:"
+        private const val SMS_MAX_VERIFY_ATTEMPTS = 5L
+        private const val SMS_MAX_SENDS_PER_PHONE = 5L
+        private const val SMS_MAX_SENDS_PER_IP = 20L
+        private const val SMS_MAX_VERIFIES_PER_IP = 30L
+        private val SMS_RATE_WINDOW: Duration = Duration.ofHours(1)
     }
 
     // 로그아웃 시점을 memberId 기준으로 기록해두고, refresh()에서 그 시점 이전에 발급된 리프레시 토큰을
@@ -173,13 +186,20 @@ class AuthService(
     }
 
     // 비회원 주문용 휴대폰 SMS OTP 로그인 플로우 (F-00). 실제 발송 벤더 연동 전까지는 콘솔 로그로만 코드를 노출하는 mock.
-    fun sendSms(request: AuthDto.SendSmsRequest): AuthDto.SendSmsResponse {
+    fun sendSms(request: AuthDto.SendSmsRequest, clientIp: String? = null): AuthDto.SendSmsResponse {
         if (!PHONE_NUMBER_REGEX.matches(request.phoneNumber)) {
             throw BadRequestException("INVALID_PHONE", "올바른 휴대폰 번호 형식이 아닙니다.")
+        }
+        if (countInWindow(SMS_SEND_PHONE_KEY_PREFIX + phoneDigits(request.phoneNumber), SMS_RATE_WINDOW) > SMS_MAX_SENDS_PER_PHONE ||
+            (clientIp != null && countInWindow(SMS_SEND_IP_KEY_PREFIX + clientIp, SMS_RATE_WINDOW) > SMS_MAX_SENDS_PER_IP)
+        ) {
+            throw TooManyRequestsException("SMS_RATE_LIMITED", "인증번호 요청이 너무 많아요. 잠시 후 다시 시도해 주세요.")
         }
 
         val code = (1000..9999).random().toString()
         redisTemplate.opsForValue().set(SMS_CODE_KEY_PREFIX + request.phoneNumber, code, SMS_CODE_TTL)
+        // 새 코드는 새 시도 횟수로 시작한다(발송 자체가 번호·IP별로 제한되므로 무한 재시도는 불가).
+        redisTemplate.delete(SMS_ATTEMPTS_KEY_PREFIX + request.phoneNumber)
         log.info("[SMS mock] phoneNumber={} code={}", request.phoneNumber, code)
 
         return AuthDto.SendSmsResponse(success = true)
@@ -187,13 +207,25 @@ class AuthService(
 
     // 인증 성공 시 phoneNumber 기준 find-or-create. 재방문 여부와 무관하게 isGuest는 항상 true로 내려준다(프론트 계약, 소셜 로그인 isGuest=false와 대비).
     @Transactional
-    fun verifySms(request: AuthDto.VerifySmsRequest): AuthDto.SocialLoginResponse {
+    fun verifySms(request: AuthDto.VerifySmsRequest, clientIp: String? = null): AuthDto.SocialLoginResponse {
+        if (clientIp != null && countInWindow(SMS_VERIFY_IP_KEY_PREFIX + clientIp, SMS_RATE_WINDOW) > SMS_MAX_VERIFIES_PER_IP) {
+            throw TooManyRequestsException("SMS_RATE_LIMITED", "인증 시도가 너무 많아요. 잠시 후 다시 시도해 주세요.")
+        }
+
         val key = SMS_CODE_KEY_PREFIX + request.phoneNumber
+        // 비교 전에 원자적으로(INCR) 시도 횟수를 올려, 동시 요청이 몰려도 코드 하나당 최대 5번만 비교되게 한다.
+        val attempts = countInWindow(SMS_ATTEMPTS_KEY_PREFIX + request.phoneNumber, SMS_CODE_TTL)
+        if (attempts > SMS_MAX_VERIFY_ATTEMPTS) {
+            redisTemplate.delete(key)
+            throw TooManyRequestsException("OTP_ATTEMPTS_EXCEEDED", "인증 시도 횟수를 넘었어요. 인증번호를 다시 받아 주세요.")
+        }
+
         val savedCode = redisTemplate.opsForValue().get(key)
         if (savedCode == null || savedCode != request.code) {
             throw BadRequestException("INVALID_OTP", "인증번호가 올바르지 않거나 만료되었습니다.")
         }
         redisTemplate.delete(key)
+        redisTemplate.delete(SMS_ATTEMPTS_KEY_PREFIX + request.phoneNumber)
 
         val existingMember = memberRepository.findByPhoneNumber(request.phoneNumber)
         val member = existingMember
@@ -220,7 +252,7 @@ class AuthService(
     }
 
     // 매장 POS/태블릿 로그인. Member 인증과 완전히 분리된 별도 principal(StoreAccount) — 회원가입 플로우 없이
-    // 계정은 사전 프로비저닝된다고 가정한다(현재 이 계정을 만드는 API 자체가 없음, PROGRESS.md 참고).
+    // 계정은 ADMIN 전용 POST /stores가 매장 생성과 함께 발급한다(StoreService.createStore).
     fun storeLogin(request: AuthDto.StoreLoginRequest): AuthDto.StoreSessionResponse {
         val storeAccount = storeAccountRepository.findByStoreCode(request.storeCode)
             ?: throw UnauthorizedException("INVALID_CREDENTIALS", "매장 코드 또는 비밀번호가 올바르지 않습니다.")
@@ -238,6 +270,19 @@ class AuthService(
             storeName = store.name,
             accessToken = jwtTokenProvider.generateAccessToken(storeAccount.storeId, JwtTokenProvider.ROLE_STORE_ADMIN),
         )
+    }
+
+    // 번호별 발송 한도는 같은 휴대폰이면 하이픈 표기와 상관없이 하나로 센다(010-1234-5678 = 01012345678).
+    // 표기마다 따로 세면 같은 번호에 한도의 4배까지 보낼 수 있다.
+    private fun phoneDigits(phoneNumber: String): String = phoneNumber.replace("-", "")
+
+    // 고정 윈도 카운터: 첫 증가 때만 만료를 걸어, 윈도가 끝나면 키가 사라지고 0부터 다시 센다.
+    private fun countInWindow(key: String, window: Duration): Long {
+        val count = redisTemplate.opsForValue().increment(key) ?: 1L
+        if (count == 1L) {
+            redisTemplate.expire(key, window)
+        }
+        return count
     }
 
     // socialLogin/verifySms 둘 다 find-or-create 직후 이걸 호출한다 — 재로그인(기존 회원)에는 재발급하지 않는다.

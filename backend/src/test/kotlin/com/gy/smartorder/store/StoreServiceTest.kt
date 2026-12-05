@@ -208,6 +208,54 @@ class StoreServiceTest @Autowired constructor(
     }
 
     @Test
+    fun `페이지 사이에 더 가까운 매장이 생겨도 다음 페이지에 중복이나 누락이 없다`() {
+        val first = saveStore(name = "1번", lat = 37.5010, lng = 127.0364)
+        val second = saveStore(name = "2번", lat = 37.5020, lng = 127.0364)
+        val third = saveStore(name = "3번", lat = 37.5030, lng = 127.0364)
+
+        val firstPage = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = null, limit = 2)
+        assertThat(firstPage.result.map { it.id }).containsExactly(first.id.toString(), second.id.toString())
+
+        // 첫 페이지를 본 뒤 사용자 바로 옆에 새 매장이 등록된다(오프셋 페이징이면 2번이 다시 나온다).
+        saveStore(name = "새로 생긴 매장", lat = 37.5006, lng = 127.0364)
+
+        val secondPage = storeService.getStores(
+            lat = 37.5006,
+            lng = 127.0364,
+            cursor = firstPage.meta.nextCursor,
+            limit = 2,
+        )
+        assertThat(secondPage.result.map { it.id }).containsExactly(third.id.toString())
+        assertThat(secondPage.meta.hasNext).isFalse()
+    }
+
+    @Test
+    fun `거리가 같은 매장은 id 순으로 이어서 한 번씩만 나온다`() {
+        val a = saveStore(name = "같은자리A", lat = 37.5010, lng = 127.0370)
+        val b = saveStore(name = "같은자리B", lat = 37.5010, lng = 127.0370)
+        val c = saveStore(name = "같은자리C", lat = 37.5010, lng = 127.0370)
+
+        val ids = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val page = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = cursor, limit = 1)
+            ids += page.result.map { it.id }
+            cursor = page.meta.nextCursor
+        } while (page.meta.hasNext)
+
+        assertThat(ids).containsExactly(a.id.toString(), b.id.toString(), c.id.toString())
+    }
+
+    @Test
+    fun `깨진 커서는 첫 페이지로 취급한다`() {
+        val near = saveStore(name = "가까운매장", lat = 37.5007, lng = 127.0365)
+
+        val page = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = "not-a-valid-cursor!!", limit = 10)
+
+        assertThat(page.result.map { it.id }).containsExactly(near.id.toString())
+    }
+
+    @Test
     fun `매장 영업상태를 변경할 수 있다`() {
         val store = saveStore(status = StoreStatus.OPEN)
 
