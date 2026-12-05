@@ -23,7 +23,7 @@
 - **Redis 장애 정책: 거부(fail-closed)**.
   - 필터: Redis 조회가 실패하면(`DataAccessException`: 연결 실패·타임아웃) 인증하지 않고, 보호 경로는 **503 `AUTH_STATE_UNAVAILABLE`**. 401이 아니라 503이라 클라이언트가 토큰을 버리지 않고 다시 시도해요(프론트 `apiClient`도 리프레시가 5xx면 세션을 지우지 않게 바꿨어요).
   - 리프레시: 503 `AUTH_STATE_UNAVAILABLE`, 새 액세스 토큰을 발급하지 않아요.
-  - 로그아웃·탈퇴: Redis에 쓰지 못하면 503, 탈퇴는 롤백.
+  - 로그아웃·탈퇴: Redis에 쓰지 못하면 503, 탈퇴는 롤백. 로그아웃은 필터의 Redis 조회가 먼저 실패해 인증 정보가 비므로, `AuthController.logout`이 요청 속성(`UNAVAILABLE`)을 보고 503을 내요(4차 리뷰 전에는 이 경우 아무것도 기록하지 않고 204를 돌려줬어요 — `TokenRevocationRedisDownTest`로 재현).
   - 이유: (1) 이 기능의 목적이 "끊었다고 한 토큰이 실제로 끊기는 것"인데, fail-open이면 Redis가 내려간 동안 탈취·분실 토큰이 다시 통해요. 장애 상황이 공격자에게 유리해지면 안 돼요. (2) Redis는 이미 주문 SSE 전달·SMS의 필수 의존성이라, 인증만 열어 둬도 서비스가 정상인 것도 아니에요. (3) 영향 범위를 줄였어요 — 공개 조회(매장·메뉴)는 익명으로 계속 되고, 매장(STORE_ADMIN) 토큰은 Redis를 보지 않아 POS 주문 처리는 계속돼요.
   - Redis가 응답 없이 멈추면 기본 60초 타임아웃 동안 요청이 묶여서, `spring.data.redis.timeout`·`connect-timeout`을 2초(`REDIS_TIMEOUT`, `REDIS_CONNECT_TIMEOUT`)로 줄였어요. Redis를 쓰는 다른 기능(SMS·SSE 발행)에도 같은 값이 적용돼요.
 

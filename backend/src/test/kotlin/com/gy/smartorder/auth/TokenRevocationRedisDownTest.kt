@@ -8,6 +8,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
@@ -33,5 +34,13 @@ class TokenRevocationRedisDownTest @Autowired constructor(
     fun `Redis에 닿지 못해도 공개 API는 익명으로 그대로 동작한다`() {
         mockMvc.perform(get("/stores?lat=37.5&lng=127.0").header("Authorization", "Bearer " + jwt.generateAccessToken(1L, "USER")))
             .andExpect(status().isOk)
+    }
+
+    @Test
+    fun `Redis에 닿지 못하면 로그아웃은 성공(204)이 아니라 503이다`() {
+        // 무효화 시각을 기록하지 못했는데 204를 주면, 사용자는 로그아웃됐다고 믿지만 리프레시 토큰은 Redis가 돌아오면 다시 통한다.
+        mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + jwt.generateAccessToken(1L, "USER")))
+            .andExpect(status().isServiceUnavailable)
+            .andExpect(jsonPath("$.code").value("AUTH_STATE_UNAVAILABLE"))
     }
 }
