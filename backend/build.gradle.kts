@@ -25,7 +25,6 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-h2console")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
-    implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
@@ -39,7 +38,6 @@ dependencies {
     developmentOnly("org.springframework.boot:spring-boot-devtools")
 
     //External Services & Utilities
-    implementation("com.google.firebase:firebase-admin:9.4.3")
     implementation("me.paulschwarz:spring-dotenv:4.0.0")
 
     //DB Drivers
@@ -47,11 +45,14 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     //DB Migration (prod 전용, local/test는 H2 ddl-auto 사용)
+    // Boot 4는 자동 구성이 모듈로 나뉘어, 이 스타터가 없으면 spring.flyway.enabled=true여도 마이그레이션이 돌지 않는다.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
 
     //Actuator
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    runtimeOnly("io.micrometer:micrometer-registry-prometheus") // /actuator/prometheus (docs/adr/0014)
 
     //Swagger
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.5")
@@ -64,7 +65,6 @@ dependencies {
     // 테스트
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-starter-data-redis-test")
-    testImplementation("org.springframework.boot:spring-boot-starter-kafka-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")

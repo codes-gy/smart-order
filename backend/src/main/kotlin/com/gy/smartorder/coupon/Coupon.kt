@@ -41,7 +41,7 @@ class Coupon(
     @Column(name = "expires_at", nullable = false)
     var expiresAt: LocalDateTime,
 
-    /** null이면 아직 사용하지 않은 쿠폰. 사용 시점에 채워지며, 한 번 채워지면 다시 null로 되돌리지 않는다. */
+    /** null이면 아직 사용하지 않은 쿠폰. 사용 시점에 채워지고, 그 주문이 취소되면 다시 null로 되돌린다. */
     @Column(name = "used_at")
     var usedAt: LocalDateTime? = null,
 
@@ -54,8 +54,4 @@ class Coupon(
 
     val isExpired: Boolean
         get() = expiresAt.isBefore(LocalDateTime.now())
-
-    fun markUsed() {
-        usedAt = LocalDateTime.now()
-    }
 }

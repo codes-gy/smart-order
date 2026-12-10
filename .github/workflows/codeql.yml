@@ -1,0 +1,60 @@
+name: CodeQL
+
+# 코드 정적 분석(보안 취약점). PR과 주 1회. 배포 잡은 없다.
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop, "improve/**"]
+  schedule:
+    - cron: "17 0 * * 1" # 매주 월요일 09:17 (Asia/Seoul)
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # Kotlin은 컴파일을 지켜봐야 분석된다(build-mode none은 Java만 지원).
+      - name: Build backend
+        if: matrix.language == 'java-kotlin'
+        working-directory: backend
+        run: |
+          chmod +x gradlew
+          # CodeQL 추적 아래에서는 기본 힙(512MB)으로 Kotlin 컴파일이 OOM(GC overhead)이 나서 힙을 늘리고 컴파일러를 Gradle 프로세스 안에서 돌린다.
+          ./gradlew compileKotlin compileTestKotlin --no-daemon --no-build-cache             -Dorg.gradle.jvmargs=-Xmx6g -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

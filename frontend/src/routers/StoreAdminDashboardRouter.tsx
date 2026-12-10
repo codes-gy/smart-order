@@ -14,6 +14,7 @@ import { MenuSoldOutRow } from "@/components/store-admin/MenuSoldOutRow";
 import { StoreOpenSwitch } from "@/components/store-admin/StoreOpenSwitch";
 import { useStoreAdminOrders } from "@/hooks/useStoreAdminOrders";
 import { useStoreAdminMenu } from "@/hooks/useStoreAdminMenu";
+import { authApi } from "@/api/authApi";
 import { useAuthStore } from "@/stores/authStore";
 import type { OrderStatus } from "@/types/order.types";
 
@@ -33,7 +34,8 @@ export function StoreAdminDashboardRouter() {
   const clearStoreSession = useAuthStore((state) => state.clearStoreSession);
   const [tab, setTab] = useState<DashboardTab>("orders");
 
-  const storeId = storeSession?.storeId ?? "store-1";
+  // 매장 세션이 없으면 조회하지 않는다(각 훅이 storeId가 비면 비활성화).
+  const storeId = storeSession?.storeId ?? "";
   const orders = useStoreAdminOrders(storeId);
   const menu = useStoreAdminMenu(storeId);
 
@@ -41,9 +43,16 @@ export function StoreAdminDashboardRouter() {
     ACTIVE_STATUSES.includes(order.status),
   );
 
-  const handleLogout = () => {
-    clearStoreSession();
-    router.push("/store-admin/login");
+  const handleLogout = async () => {
+    try {
+      // 서버에서 이 매장의 기존 토큰을 끊는다. 실패해도(네트워크·만료) 이 기기에서는 세션을 지우고 로그인 화면으로 보낸다.
+      await authApi.storeLogout();
+    } catch {
+      // 무시: 아래에서 로컬 세션을 지운다.
+    } finally {
+      clearStoreSession();
+      router.push("/store-admin/login");
+    }
   };
 
   return (

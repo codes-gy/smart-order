@@ -1,10 +1,12 @@
 package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.config.security.SecurityConfig
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
@@ -26,7 +28,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  * `JwtAuthenticationFilter`가 `JwtTokenProvider`를 요구하는데 슬라이스엔 그 빈이 없어 `@MockitoBean`으로 채워준다.
  */
 @WebMvcTest(AuthController::class)
-@Import(SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class)
+@Import(
+    SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class,
+    // 4차: SecurityConfig가 지표 토큰 검사기를, JwtAuthenticationFilter가 MeterRegistry를 요구한다(슬라이스엔 없음).
+    com.gy.smartorder.config.observability.MetricsTokenAuthorizationManager::class,
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry::class,
+)
 class AuthControllerTest(
     @Autowired private val mockMvc: MockMvc,
 ) {
@@ -35,6 +42,10 @@ class AuthControllerTest(
 
     @MockitoBean
     private lateinit var jwtTokenProvider: JwtTokenProvider
+
+    // JwtAuthenticationFilter의 회원 토큰 무효화 확인(Redis). 슬라이스엔 Redis가 없어 mock으로 채운다.
+    @MockitoBean
+    private lateinit var tokenRevocationStore: TokenRevocationStore
 
     @Test
     fun `회원가입에 성공하면 201과 토큰을 반환한다`() {
@@ -177,5 +188,19 @@ class AuthControllerTest(
 
         verify(authService).logout(null)
         verify(authService, org.mockito.Mockito.never()).logout(42L)
+    }
+
+    @Test
+    fun `SMS 발송 한도를 넘으면 429와 ApiErrorBody를 반환한다`() {
+        given(authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "127.0.0.1"))
+            .willThrow(TooManyRequestsException("SMS_RATE_LIMITED", "인증번호 요청이 너무 많아요. 잠시 후 다시 시도해 주세요."))
+
+        mockMvc.perform(
+            post("/auth/sms/send")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""{"phoneNumber":"010-1234-5678"}"""),
+        )
+            .andExpect(status().isTooManyRequests)
+            .andExpect(jsonPath("$.code").value("SMS_RATE_LIMITED"))
     }
 }

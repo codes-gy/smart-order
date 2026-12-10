@@ -1,5 +1,6 @@
 package com.gy.smartorder.menu
 
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.menu.MenuDto
@@ -25,7 +26,7 @@ class MenuService(
         requireOwnStore(authenticatedStoreId, category.store.id)
 
         if (menuRepository.existsByCategoryIdAndName(categoryId, req.name)) {
-            throw IllegalArgumentException("해당 카테고리에 이미 동일한 메뉴명이 존재합니다.")
+            throw ConflictException("DUPLICATE_MENU_NAME", "해당 카테고리에 이미 동일한 메뉴명이 존재합니다.")
         }
 
         val menu = Menu(

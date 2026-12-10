@@ -4,9 +4,11 @@ import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.config.passport.JwtAccessDeniedHandler
 import com.gy.smartorder.config.passport.JwtAuthenticationEntryPoint
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.config.security.SecurityConfig
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
@@ -18,11 +20,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 /**
- * 컨트롤러 계층만 검증한다(`@WebMvcTest` — JPA/Redis/Kafka는 로드하지 않는다).
+ * 컨트롤러 계층만 검증한다(`@WebMvcTest` — JPA/Redis는 로드하지 않는다).
  * `GlobalExceptionHandler`는 `@ControllerAdvice`라 `@WebMvcTest`가 자동으로 스캔에 포함하지만,
  * `SecurityConfig`는 평범한 `@Configuration`이라 슬라이스가 스캔하지 않는다 — 명시적으로
  * `@Import`하지 않으면 스프링 시큐리티 기본값(전체 요청 인증 필요)이 적용돼 모든 요청이 401이 된다.
@@ -35,7 +38,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
  * 타입(`src/types/store.types.ts`, `src/types/common.types.ts`)과 1:1로 맞춘 것이다.
  */
 @WebMvcTest(StoreController::class)
-@Import(SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class)
+@Import(
+    SecurityConfig::class, JwtAuthenticationEntryPoint::class, JwtAccessDeniedHandler::class,
+    // 4차: SecurityConfig가 지표 토큰 검사기를, JwtAuthenticationFilter가 MeterRegistry를 요구한다(슬라이스엔 없음).
+    com.gy.smartorder.config.observability.MetricsTokenAuthorizationManager::class,
+    io.micrometer.core.instrument.simple.SimpleMeterRegistry::class,
+)
 class StoreControllerTest(
     @Autowired private val mockMvc: MockMvc,
 ) {
@@ -44,6 +52,10 @@ class StoreControllerTest(
 
     @MockitoBean
     private lateinit var jwtTokenProvider: JwtTokenProvider
+
+    // JwtAuthenticationFilter의 회원 토큰 무효화 확인(Redis). 슬라이스엔 Redis가 없어 mock으로 채운다.
+    @MockitoBean
+    private lateinit var tokenRevocationStore: TokenRevocationStore
 
     private fun sampleDetail(isOpen: Boolean = true) = StoreDto.StoreDetailResponse(
         id = "1",
@@ -200,5 +212,62 @@ class StoreControllerTest(
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"status":"PAUSED"}"""),
         ).andExpect(status().isNotFound)
+    }
+
+    private fun roleAuth(id: Long, role: String) =
+        authentication(UsernamePasswordAuthenticationToken(id, null, listOf(SimpleGrantedAuthority("ROLE_$role"))))
+
+    private val createStoreBody = """
+        {"name":"선릉점","address":"서울특별시 강남구 선릉로 1","phone":"02-1111-2222",
+         "businessNumber":"999-88-77777","latitude":37.5044,"longitude":127.0490,
+         "openTime":"07:00:00","closeTime":"22:00:00","storeCode":"STORE-1","storeAccountPassword":"password123"}
+    """.trimIndent()
+
+    @Test
+    fun `일반 회원 토큰으로 매장을 생성하면 403이다`() {
+        mockMvc.perform(
+            post("/stores").with(roleAuth(1L, "USER"))
+                .contentType(MediaType.APPLICATION_JSON).content(createStoreBody),
+        ).andExpect(status().isForbidden)
+        verifyNoInteractions(storeService)
+    }
+
+    @Test
+    fun `매장 관리자 토큰으로 매장을 생성하면 403이다`() {
+        mockMvc.perform(
+            post("/stores").with(roleAuth(1L, "STORE_ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(createStoreBody),
+        ).andExpect(status().isForbidden)
+        verifyNoInteractions(storeService)
+    }
+
+    @Test
+    fun `ADMIN 토큰으로는 매장을 생성할 수 있다`() {
+        val now = java.time.LocalDateTime.of(2026, 1, 1, 0, 0)
+        given(
+            storeService.createStore(
+                StoreDto.StoreCreateRequest(
+                    name = "선릉점", address = "서울특별시 강남구 선릉로 1", phone = "02-1111-2222",
+                    businessNumber = "999-88-77777", latitude = 37.5044, longitude = 127.0490,
+                    openTime = java.time.LocalTime.of(7, 0), closeTime = java.time.LocalTime.of(22, 0),
+                    storeCode = "STORE-1", storeAccountPassword = "password123",
+                ),
+            ),
+        ).willReturn(
+            StoreDto.StoreResponse(
+                id = 1L, name = "선릉점", address = "서울특별시 강남구 선릉로 1", addressDetail = null,
+                phone = "02-1111-2222", status = StoreStatus.CLOSED, businessNumber = "999-88-77777",
+                latitude = 37.5044, longitude = 127.0490, estimatedPreparationMinutes = 10,
+                isAutoAccept = true, description = "", openTime = java.time.LocalTime.of(7, 0),
+                closeTime = java.time.LocalTime.of(22, 0),
+                createdAt = now, updatedAt = now,
+            ),
+        )
+
+        mockMvc.perform(
+            post("/stores").with(roleAuth(1L, "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON).content(createStoreBody),
+        ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.name").value("선릉점"))
     }
 }

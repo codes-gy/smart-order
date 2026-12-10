@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/Card";
 import { Switch } from "@/components/ui/Switch";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { authApi } from "@/api/authApi";
+import { useCoupons } from "@/hooks/useCoupons";
+import { useAuthStore } from "@/stores/authStore";
 import type { Coupon } from "@/types/auth.types";
 
 export interface CouponStampSelectorProps {
@@ -21,8 +23,13 @@ export function CouponStampSelector({
   useStamp,
   onUseStampChange,
 }: CouponStampSelectorProps) {
-  const couponsQuery = useQuery({ queryKey: ["auth", "coupons"], queryFn: () => authApi.coupons() });
-  const rewardsQuery = useQuery({ queryKey: ["auth", "rewards"], queryFn: () => authApi.rewards() });
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const couponsQuery = useCoupons();
+  const rewardsQuery = useQuery({
+    queryKey: ["auth", "rewards"],
+    queryFn: () => authApi.rewards(),
+    enabled: isAuthenticated,
+  });
 
   const coupons: Coupon[] = couponsQuery.data ?? [];
   const rewards = rewardsQuery.data;

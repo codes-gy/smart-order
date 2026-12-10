@@ -18,9 +18,27 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
+      # 회원 토큰마다 무효화 여부를 Redis에서 확인한다(docs/adr/0009). 기본 60초를 그대로 두면 Redis가 멈췄을 때
+      # 인증이 필요한 요청이 전부 60초씩 묶이므로 짧게 끊고 503(fail-closed)으로 돌려준다.
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
-  kafka:
-    bootstrap-servers: ${KAFKA_SERVER}
+# 주문 상태 SSE 이벤트 전달 방식: redis(여러 서버에 Redis Pub/Sub으로 전달, 기본) | local(이 서버 구독자에게만)
+order:
+  events:
+    relay: ${ORDER_EVENTS_RELAY:redis}
+
+# 결제 어댑터와 주문 취소 환불(docs/adr/0012). 실제 PG 어댑터는 아직 없다 — fake는 네트워크를 쓰지 않는다.
+payment:
+  gateway: ${PAYMENT_GATEWAY:fake}
+  refund:
+    max-attempts: ${REFUND_MAX_ATTEMPTS:5}
+    initial-backoff: ${REFUND_INITIAL_BACKOFF:1m}
+    lease: 5m
+    retry-interval-ms: ${REFUND_RETRY_INTERVAL_MS:60000}
+
+observability:
+  metrics-token: ${METRICS_TOKEN:}
 
 # JWT 설정
 jwt:
@@ -30,6 +48,8 @@ jwt:
 
 # 소셜 로그인 토큰 검증 설정
 oauth:
+  kakao:
+    app-id: ${KAKAO_APP_ID:} # 카카오 개발자 콘솔의 앱 ID(숫자) — 액세스 토큰 정보의 app_id와 대조
   apple:
     client-id: ${APPLE_CLIENT_ID:} # Sign in with Apple Services ID/Bundle ID — 토큰 aud와 대조
 
@@ -38,13 +58,14 @@ oauth:
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
 
-# 운영 정보 노출 막기: 밖에서는 상태(UP/DOWN)만 보이게 health만 연다.
-# 상세(DB · Redis 상태)와 metrics · info는 외부에 열지 않는다 — 필요하면 내부망 · 별도 포트로.
+# 운영 정보 노출 막기: health는 상태(UP/DOWN)만 공개. prometheus는 METRICS_TOKEN을 Bearer로 보낸 스크레이퍼만
+# (SecurityConfig + MetricsTokenAuthorizationManager, docs/adr/0014). 토큰이 비어 있으면 아무도 못 읽는다.
+# 상세(DB · Redis 상태)와 info · env 등 나머지는 열지 않는다.
 management:
   endpoints:
     web:
       exposure:
-        include: "health"
+        include: "health,prometheus"
   endpoint:
     health:
       show-details: never
@@ -117,6 +138,10 @@ spring:
     locations: classpath:db/migration
 
 logging:
+  # 한 줄 JSON(ECS) — 로그 수집기가 필드(level, logger, requestId 등)로 검색한다. 형식은 LOG_FORMAT(ecs, logstash, gelf).
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
   level:
     root: info
     com.gy.smartorder: info

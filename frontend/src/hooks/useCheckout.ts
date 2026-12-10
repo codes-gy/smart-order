@@ -5,7 +5,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { orderApi } from "@/api/orderApi";
 import { paymentApi } from "@/api/paymentApi";
-import { getCouponDiscountAmount, STAMP_REWARD_DISCOUNT } from "@/api/mock/rewardsMock";
+import { useCouponDiscount } from "@/hooks/useCoupons";
+import { STAMP_REWARD_DISCOUNT } from "@/utils/constants";
 import { useCart, type UseCartResult } from "@/hooks/useCart";
 import { createIdempotencyKey } from "@/utils/idempotency";
 import { ApiError } from "@/types/common.types";
@@ -44,7 +45,7 @@ export function useCheckout(): UseCheckoutResult {
   const [step, setStep] = useState<CheckoutStep>("review");
   const [completedOrderId, setCompletedOrderId] = useState<string | null>(null);
   const [completedTotal, setCompletedTotal] = useState<number | null>(null);
-  // 결제 재시도 시에도 같은 키를 재사용해야 서버(mock)가 중복 주문을 만들지 않는다 (X-Idempotency-Key).
+  // 결제 재시도 시에도 같은 키를 재사용해야 서버가 중복 주문을 만들지 않는다 (X-Idempotency-Key).
   const idempotencyKeyRef = useRef<string | null>(null);
 
   const orderItems: OrderLineItemInput[] = useMemo(
@@ -63,7 +64,7 @@ export function useCheckout(): UseCheckoutResult {
     enabled: Boolean(cart.storeId) && orderItems.length > 0,
   });
 
-  const couponDiscount = getCouponDiscountAmount(cart.couponId);
+  const couponDiscount = useCouponDiscount(cart.couponId);
   const stampDiscount = cart.useStamp ? STAMP_REWARD_DISCOUNT : 0;
   const estimatedTotal = Math.max(0, cart.subtotal - couponDiscount - stampDiscount);
 
@@ -87,7 +88,8 @@ export function useCheckout(): UseCheckoutResult {
 
       const confirmation = await paymentApi.confirm({
         orderId: order.orderId,
-        paymentKey: `mock-payment-${crypto.randomUUID()}`,
+        // PG SDK 연동 전이라 결제 키는 화면에서 만든다. 백엔드는 금액 일치만 확인해 결제 기록을 남긴다.
+        paymentKey: `pending-pg-${crypto.randomUUID()}`,
         amount: order.totalAmount,
       });
 

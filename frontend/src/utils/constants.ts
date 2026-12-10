@@ -16,9 +16,6 @@ export const AUTH_STORAGE_KEY = "smart-order-auth";
 /** orderTrackingStore(zustand persist)가 사용할 키 (Phase 6에서 사용) */
 export const ORDER_TRACKING_STORAGE_KEY = "smart-order-tracking";
 
-/** Mock 단계 API 기본 지연(ms). 실제 API 연동 전까지 네트워크 체감을 재현하기 위함 */
-export const MOCK_API_DELAY_MS = 400;
-
 /** PRD 4.1 SSE 재연결 정책: Exponential Backoff 지연 테이블(ms) */
 export const SSE_RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
 

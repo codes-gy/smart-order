@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
@@ -15,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * StoreService를 실제 StoreRepository + 임베디드 H2로 검증한다(Mockito 등 별도 mocking 없이).
- * `@DataJpaTest`는 JPA 관련 빈만 올리므로 Redis/Kafka/Security 자동 설정과 무관하게 가볍게 돈다.
+ * `@DataJpaTest`는 JPA 관련 빈만 올리므로 Redis/Security 자동 설정과 무관하게 가볍게 돈다.
  * PasswordEncoder는 시큐리티 슬라이스가 아니라 이 빈이 없어서 직접 생성해서 넣어준다.
  */
 @DataJpaTest
@@ -79,6 +80,28 @@ class StoreServiceTest @Autowired constructor(
         assertThat(storeRepository.findById(created.id)).isPresent
         assertThat(storeRepository.findById(created.id).get().name).isEqualTo("선릉점")
         assertThat(storeAccountRepository.findByStoreCode(req.storeCode)?.storeId).isEqualTo(created.id)
+    }
+
+    @Test
+    fun `이미 등록된 사업자번호로 생성하면 409 ConflictException을 던진다`() {
+        fun req(storeCode: String) = StoreDto.StoreCreateRequest(
+            name = "선릉점",
+            address = "서울특별시 강남구 선릉로 1",
+            phone = "02-1111-2222",
+            businessNumber = "999-88-70001",
+            latitude = 37.5044,
+            longitude = 127.0490,
+            openTime = LocalTime.of(7, 0),
+            closeTime = LocalTime.of(22, 0),
+            storeCode = storeCode,
+            storeAccountPassword = "password123",
+        )
+        storeService.createStore(req("STORE-${storeCodeSeq.getAndIncrement()}"))
+
+        assertThatThrownBy { storeService.createStore(req("STORE-${storeCodeSeq.getAndIncrement()}")) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "DUPLICATE_BUSINESS_NUMBER")
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
     }
 
     @Test
@@ -205,6 +228,54 @@ class StoreServiceTest @Autowired constructor(
 
         val allIds = firstPage.result.map { it.id } + secondPage.result.map { it.id }
         assertThat(allIds).doesNotHaveDuplicates()
+    }
+
+    @Test
+    fun `페이지 사이에 더 가까운 매장이 생겨도 다음 페이지에 중복이나 누락이 없다`() {
+        val first = saveStore(name = "1번", lat = 37.5010, lng = 127.0364)
+        val second = saveStore(name = "2번", lat = 37.5020, lng = 127.0364)
+        val third = saveStore(name = "3번", lat = 37.5030, lng = 127.0364)
+
+        val firstPage = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = null, limit = 2)
+        assertThat(firstPage.result.map { it.id }).containsExactly(first.id.toString(), second.id.toString())
+
+        // 첫 페이지를 본 뒤 사용자 바로 옆에 새 매장이 등록된다(오프셋 페이징이면 2번이 다시 나온다).
+        saveStore(name = "새로 생긴 매장", lat = 37.5006, lng = 127.0364)
+
+        val secondPage = storeService.getStores(
+            lat = 37.5006,
+            lng = 127.0364,
+            cursor = firstPage.meta.nextCursor,
+            limit = 2,
+        )
+        assertThat(secondPage.result.map { it.id }).containsExactly(third.id.toString())
+        assertThat(secondPage.meta.hasNext).isFalse()
+    }
+
+    @Test
+    fun `거리가 같은 매장은 id 순으로 이어서 한 번씩만 나온다`() {
+        val a = saveStore(name = "같은자리A", lat = 37.5010, lng = 127.0370)
+        val b = saveStore(name = "같은자리B", lat = 37.5010, lng = 127.0370)
+        val c = saveStore(name = "같은자리C", lat = 37.5010, lng = 127.0370)
+
+        val ids = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val page = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = cursor, limit = 1)
+            ids += page.result.map { it.id }
+            cursor = page.meta.nextCursor
+        } while (page.meta.hasNext)
+
+        assertThat(ids).containsExactly(a.id.toString(), b.id.toString(), c.id.toString())
+    }
+
+    @Test
+    fun `깨진 커서는 첫 페이지로 취급한다`() {
+        val near = saveStore(name = "가까운매장", lat = 37.5007, lng = 127.0365)
+
+        val page = storeService.getStores(lat = 37.5006, lng = 127.0364, cursor = "not-a-valid-cursor!!", limit = 10)
+
+        assertThat(page.result.map { it.id }).containsExactly(near.id.toString())
     }
 
     @Test

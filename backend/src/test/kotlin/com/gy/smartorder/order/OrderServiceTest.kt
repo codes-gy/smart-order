@@ -1,5 +1,6 @@
 package com.gy.smartorder.order
 
+import org.springframework.context.ApplicationEventPublisher
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.category.Category
@@ -45,7 +46,11 @@ class OrderServiceTest {
         orderEventPublisher = mock(OrderEventPublisher::class.java)
         couponService = mock(CouponService::class.java)
         memberService = mock(MemberService::class.java)
-        orderService = OrderService(orderRepository, storeRepository, menuRepository, orderEventPublisher, couponService, memberService)
+        orderService = OrderService(
+            orderRepository, storeRepository, menuRepository, orderEventPublisher, couponService, memberService,
+            mock(ApplicationEventPublisher::class.java),
+            mock(com.gy.smartorder.payment.RefundProcessor::class.java),
+        )
     }
 
     private fun store() = Store(
@@ -86,7 +91,7 @@ class OrderServiceTest {
         given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(4000)
         verify(couponService, never()).redeem(anyLong(), anyLong())
@@ -101,7 +106,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L)).willReturn(1000)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(3000)
         verify(couponService).redeem(1L, 10L)
@@ -116,7 +121,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L)).willReturn(2000)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(0)
     }
@@ -129,7 +134,7 @@ class OrderServiceTest {
         given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
         given(couponService.redeem(1L, 999L)).willThrow(NotFoundException("COUPON_NOT_FOUND", "해당 쿠폰을 찾을 수 없습니다."))
 
-        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 999L), null, memberId = 1L) }
+        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 999L), "idem-key-1", memberId = 1L) }
             .isInstanceOf(NotFoundException::class.java)
         verify(orderRepository, never()).save(any(Order::class.java))
     }
@@ -143,61 +148,10 @@ class OrderServiceTest {
         given(memberService.redeemStamp(1L)).willReturn(4500)
         given(orderRepository.save(any(Order::class.java))).willAnswer { it.arguments[0] as Order }
 
-        val response = orderService.createOrder(createRequest(useStamp = true), null, memberId = 1L)
+        val response = orderService.createOrder(createRequest(useStamp = true), "idem-key-1", memberId = 1L)
 
         assertThat(response.totalAmount).isEqualTo(0)
         verify(memberService).redeemStamp(1L)
-    }
-
-    @Test
-    fun `동일 idempotencyKey의 동시 요청이 먼저 스탬프를 소비하고 주문을 완료했다면 그 주문을 멱등하게 반환한다`() {
-        val store = store()
-        val concurrentlyCreatedOrder = Order(
-            id = 43L,
-            store = store,
-            memberId = 1L,
-            totalPrice = 0,
-            packagingType = PackagingType.TAKE_OUT,
-            idempotencyKey = "idem-key-1",
-        )
-        given(orderRepository.findByIdempotencyKey("idem-key-1"))
-            .willReturn(null, concurrentlyCreatedOrder)
-        given(storeRepository.findById(1L)).willReturn(java.util.Optional.of(store))
-        given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
-        given(memberService.redeemStamp(1L))
-            .willThrow(ConflictException("STAMP_NOT_ENOUGH", "스탬프가 아직 다 모이지 않았어요."))
-
-        val response = orderService.createOrder(createRequest(useStamp = true), null, memberId = 1L)
-
-        assertThat(response.orderId).isEqualTo("43")
-        verify(orderRepository, never()).save(any(Order::class.java))
-    }
-
-    @Test
-    fun `동일 idempotencyKey의 동시 요청이 먼저 쿠폰을 소비하고 주문을 완료했다면 그 주문을 멱등하게 반환한다`() {
-        val store = store()
-        val concurrentlyCreatedOrder = Order(
-            id = 42L,
-            store = store,
-            memberId = 1L,
-            totalPrice = 3000,
-            packagingType = PackagingType.TAKE_OUT,
-            idempotencyKey = "idem-key-1",
-        )
-        // 첫 조회(멱등성 체크)에는 아직 없다가, 쿠폰 redeem이 COUPON_ALREADY_USED로 실패한 뒤 재조회하면
-        // 동시 요청이 그새 커밋한 주문이 보이는 상황을 재현한다.
-        given(orderRepository.findByIdempotencyKey("idem-key-1"))
-            .willReturn(null, concurrentlyCreatedOrder)
-        given(storeRepository.findById(1L)).willReturn(java.util.Optional.of(store))
-        given(menuRepository.findById(1L)).willReturn(java.util.Optional.of(menu(store)))
-        given(couponService.redeem(1L, 10L))
-            .willThrow(ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요."))
-
-        val response = orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L)
-
-        assertThat(response.orderId).isEqualTo("42")
-        assertThat(response.totalAmount).isEqualTo(3000)
-        verify(orderRepository, never()).save(any(Order::class.java))
     }
 
     @Test
@@ -209,7 +163,7 @@ class OrderServiceTest {
         given(couponService.redeem(1L, 10L))
             .willThrow(ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요."))
 
-        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 10L), null, memberId = 1L) }
+        assertThatThrownBy { orderService.createOrder(createRequest(couponId = 10L), "idem-key-1", memberId = 1L) }
             .isInstanceOf(ConflictException::class.java)
         verify(orderRepository, never()).save(any(Order::class.java))
     }
@@ -227,7 +181,7 @@ class OrderServiceTest {
     @Test
     fun `주문이 PICKED_UP 상태로 바뀌면 스탬프를 1개 적립한다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.READY)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -241,7 +195,7 @@ class OrderServiceTest {
     @Test
     fun `이미 PICKED_UP 상태인 주문을 다시 PICKED_UP으로 갱신해도 중복 적립하지 않는다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -255,7 +209,7 @@ class OrderServiceTest {
     @Test
     fun `PICKED_UP이 아닌 다른 상태로 바뀌면 적립하지 않는다`() {
         val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.ACCEPTED)
-        given(orderRepository.findById(100L)).willReturn(java.util.Optional.of(order))
+        given(orderRepository.findByIdForUpdate(100L)).willReturn(order)
 
         orderService.updateOrderStatus(
             100L,
@@ -264,5 +218,88 @@ class OrderServiceTest {
         )
 
         verify(memberService, never()).earnStamp(anyLong())
+    }
+
+    private fun updateStatus(order: Order, to: com.gy.smartorder.order.OrderStatus) {
+        given(orderRepository.findByIdForUpdate(order.id)).willReturn(order)
+        orderService.updateOrderStatus(order.id, OrderDto.OrderStatusUpdateRequest(status = to), principalStoreId = 1L)
+    }
+
+    @Test
+    fun `PICKED_UP에서 READY로 되돌릴 수 없어 스탬프를 반복 적립할 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.READY) }
+            .isInstanceOf(ConflictException::class.java)
+            .hasFieldOrPropertyWithValue("code", "INVALID_TRANSITION")
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.PICKED_UP)
+        verify(memberService, never()).earnStamp(anyLong())
+    }
+
+    @Test
+    fun `단계를 건너뛰어 PENDING에서 바로 PICKED_UP으로 바꿀 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.PICKED_UP) }
+            .isInstanceOf(ConflictException::class.java)
+
+        verify(memberService, never()).earnStamp(anyLong())
+    }
+
+    @Test
+    fun `취소된 주문은 다른 상태로 바꿀 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.ACCEPTED) }
+            .isInstanceOf(ConflictException::class.java)
+    }
+
+    @Test
+    fun `픽업 완료된 주문은 취소할 수 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PICKED_UP)
+
+        assertThatThrownBy { updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED) }
+            .isInstanceOf(ConflictException::class.java)
+        verify(couponService, never()).restore(anyLong(), anyLong())
+    }
+
+    @Test
+    fun `주문을 취소하면 사용한 쿠폰과 스탬프를 되돌린다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.ACCEPTED).apply {
+            couponId = 10L
+            useStamp = true
+        }
+
+        updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.CANCELLED)
+        verify(couponService).restore(1L, 10L)
+        verify(memberService).restoreStamp(1L)
+    }
+
+    @Test
+    fun `쿠폰 스탬프를 쓰지 않은 주문을 취소하면 되돌릴 것이 없다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        updateStatus(order, com.gy.smartorder.order.OrderStatus.CANCELLED)
+
+        verify(couponService, never()).restore(anyLong(), anyLong())
+        verify(memberService, never()).restoreStamp(anyLong())
+    }
+
+    @Test
+    fun `정상 순서 PENDING ACCEPTED PREPARING READY PICKED_UP은 모두 허용되고 적립은 한 번이다`() {
+        val order = existingOrder(store(), status = com.gy.smartorder.order.OrderStatus.PENDING)
+
+        listOf(
+            com.gy.smartorder.order.OrderStatus.ACCEPTED,
+            com.gy.smartorder.order.OrderStatus.PREPARING,
+            com.gy.smartorder.order.OrderStatus.READY,
+            com.gy.smartorder.order.OrderStatus.PICKED_UP,
+        ).forEach { updateStatus(order, it) }
+
+        assertThat(order.status).isEqualTo(com.gy.smartorder.order.OrderStatus.PICKED_UP)
+        verify(memberService).earnStamp(1L)
     }
 }

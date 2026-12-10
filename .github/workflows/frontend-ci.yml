@@ -6,8 +6,9 @@ on:
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-ci.yml"
+  # 쌓인 PR(base = improve/* 브랜치)에서도 돌도록 improve/**를 포함한다. 이 워크플로에는 배포 잡이 없다.
   pull_request:
-    branches: [develop]
+    branches: [develop, "improve/**"]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-ci.yml"
@@ -37,3 +38,7 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      # 단위 테스트(계약 매퍼·SSE 파서·apiClient·JSON-LD). 실제 백엔드가 필요한 src/e2e는 환경변수가 없으면 건너뛴다.
+      - name: Test
+        run: npm test

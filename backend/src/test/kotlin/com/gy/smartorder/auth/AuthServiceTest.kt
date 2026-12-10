@@ -2,8 +2,11 @@ package com.gy.smartorder.auth
 
 import com.gy.smartorder.common.exception.BadRequestException
 import com.gy.smartorder.common.exception.ConflictException
+import com.gy.smartorder.common.exception.TooManyRequestsException
 import com.gy.smartorder.common.exception.UnauthorizedException
+import com.gy.smartorder.common.exception.ServiceUnavailableException
 import com.gy.smartorder.config.passport.JwtTokenProvider
+import com.gy.smartorder.config.passport.TokenRevocationStore
 import com.gy.smartorder.member.Member
 import com.gy.smartorder.member.MemberStatus
 import com.gy.smartorder.member.SocialProvider
@@ -25,6 +28,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.ValueOperations
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -72,6 +76,7 @@ class AuthServiceTest {
             passwordEncoder,
             jwtTokenProvider,
             redisTemplate,
+            TokenRevocationStore(redisTemplate, jwtTokenProvider),
             couponService,
             listOf(kakaoTokenVerifier),
         )
@@ -99,8 +104,8 @@ class AuthServiceTest {
             val saved = invocation.arguments[0] as Member
             Member(id = 1L, email = saved.email, password = saved.password, nickname = saved.nickname)
         }
-        given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(1L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(1L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(1L), anyString() ?: "")).willReturn("refresh-token")
 
         val response = authService.signup(request)
 
@@ -130,8 +135,8 @@ class AuthServiceTest {
         val existing = member()
         given(memberRepository.findByEmail(request.email)).willReturn(existing)
         given(passwordEncoder.matches(request.password, existing.password)).willReturn(true)
-        given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(1L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(1L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(1L), anyString() ?: "")).willReturn("refresh-token")
 
         val response = authService.login(request)
 
@@ -159,7 +164,7 @@ class AuthServiceTest {
 
         assertThatThrownBy { authService.login(request) }
             .isInstanceOf(UnauthorizedException::class.java)
-        verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString())
+        verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString(), any())
     }
 
     @Test
@@ -187,8 +192,8 @@ class AuthServiceTest {
         val existing = member(email = null, password = null)
         given(memberRepository.findBySocialProviderAndSocialId(SocialProvider.KAKAO, "verified-kakao-id"))
             .willReturn(existing)
-        given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(1L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(1L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(1L), anyString() ?: "")).willReturn("refresh-token")
 
         val response = authService.socialLogin(request)
 
@@ -212,8 +217,8 @@ class AuthServiceTest {
                 nickname = saved.nickname,
             )
         }
-        given(jwtTokenProvider.generateAccessToken(2L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(2L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(2L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(2L), anyString() ?: "")).willReturn("refresh-token")
 
         authService.socialLogin(request)
 
@@ -248,8 +253,8 @@ class AuthServiceTest {
             val saved = invocation.arguments[0] as Member
             Member(id = 3L, phoneNumber = saved.phoneNumber, nickname = saved.nickname)
         }
-        given(jwtTokenProvider.generateAccessToken(3L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(3L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(3L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(3L), anyString() ?: "")).willReturn("refresh-token")
 
         authService.verifySms(request)
 
@@ -261,13 +266,98 @@ class AuthServiceTest {
         val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "1234")
         given(valueOperations.get("sms:auth:010-1234-5678")).willReturn("1234")
         given(memberRepository.findByPhoneNumber("010-1234-5678")).willReturn(member(email = null, password = null))
-        given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("access-token")
-        given(jwtTokenProvider.generateRefreshToken(1L)).willReturn("refresh-token")
+        given(jwtTokenProvider.generateAccessToken(eq(1L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(1L), anyString() ?: "")).willReturn("refresh-token")
 
         authService.verifySms(request)
 
         verify(memberRepository, never()).save(any(Member::class.java))
         verify(couponService, never()).issueWelcomeCoupon(anyLong())
+    }
+
+    @Test
+    fun `SMS 인증번호가 틀리면 INVALID_OTP이고 번호별 시도 횟수를 코드 유효시간 동안 센다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "0000")
+        given(valueOperations.increment("sms:auth:attempts:010-1234-5678")).willReturn(1L)
+        given(valueOperations.get("sms:auth:010-1234-5678")).willReturn("1234")
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(BadRequestException::class.java)
+            .hasFieldOrPropertyWithValue("code", "INVALID_OTP")
+
+        verify(redisTemplate).expire("sms:auth:attempts:010-1234-5678", Duration.ofMinutes(3))
+        verify(redisTemplate, never()).delete("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `SMS 인증을 5번 넘게 시도하면 맞는 코드여도 거부하고 인증번호를 지운다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "1234")
+        given(valueOperations.increment("sms:auth:attempts:010-1234-5678")).willReturn(6L)
+        given(valueOperations.get("sms:auth:010-1234-5678")).willReturn("1234")
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+            .hasFieldOrPropertyWithValue("code", "OTP_ATTEMPTS_EXCEEDED")
+
+        verify(redisTemplate).delete("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `같은 IP에서 SMS 인증 요청이 한도를 넘으면 코드를 비교하지 않고 거부한다`() {
+        val request = AuthDto.VerifySmsRequest(phoneNumber = "010-1234-5678", code = "1234")
+        given(valueOperations.increment("sms:verify:ip:1.2.3.4")).willReturn(31L)
+
+        assertThatThrownBy { authService.verifySms(request, "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+
+        verify(valueOperations, never()).get("sms:auth:010-1234-5678")
+        verifyNoInteractions(memberRepository)
+    }
+
+    @Test
+    fun `같은 번호로 SMS 발송이 한 시간에 5번을 넘으면 거부하고 코드를 새로 만들지 않는다`() {
+        given(valueOperations.increment("sms:send:phone:01012345678")).willReturn(6L)
+
+        assertThatThrownBy { authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+            .hasFieldOrPropertyWithValue("code", "SMS_RATE_LIMITED")
+
+        verify(valueOperations, never()).set(eq("sms:auth:010-1234-5678"), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `하이픈 유무만 다른 같은 번호도 발송 한도를 함께 쓴다`() {
+        // 01012345678로 이미 5번 보냈다면 010-1234-5678(같은 휴대폰)로 6번째를 보낼 수 없어야 한다.
+        given(valueOperations.increment("sms:send:phone:01012345678")).willReturn(6L)
+
+        assertThatThrownBy { authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+            .hasFieldOrPropertyWithValue("code", "SMS_RATE_LIMITED")
+    }
+
+    @Test
+    fun `같은 IP에서 SMS 발송이 한 시간에 20번을 넘으면 거부한다`() {
+        given(valueOperations.increment("sms:send:phone:01012345678")).willReturn(1L)
+        given(valueOperations.increment("sms:send:ip:1.2.3.4")).willReturn(21L)
+
+        assertThatThrownBy { authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4") }
+            .isInstanceOf(TooManyRequestsException::class.java)
+
+        verify(valueOperations, never()).set(eq("sms:auth:010-1234-5678"), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `SMS를 새로 발송하면 인증번호를 저장하고 이전 시도 횟수를 초기화한다`() {
+        given(valueOperations.increment("sms:send:phone:01012345678")).willReturn(1L)
+        given(valueOperations.increment("sms:send:ip:1.2.3.4")).willReturn(1L)
+
+        authService.sendSms(AuthDto.SendSmsRequest("010-1234-5678"), "1.2.3.4")
+
+        verify(valueOperations).set(eq("sms:auth:010-1234-5678"), anyString(), eq(Duration.ofMinutes(3)))
+        verify(redisTemplate).delete("sms:auth:attempts:010-1234-5678")
+        verify(redisTemplate).expire("sms:send:phone:01012345678", Duration.ofHours(1))
     }
 
     @Test
@@ -278,6 +368,7 @@ class AuthServiceTest {
         given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
         given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
         given(memberRepository.findById(1L)).willReturn(Optional.of(existing))
+        given(jwtTokenProvider.getIssuedAt(token)).willReturn(Date(1_000L))
         given(valueOperations.get("auth:logout:1")).willReturn(null)
         given(jwtTokenProvider.generateAccessToken(1L, "USER")).willReturn("new-access-token")
 
@@ -324,6 +415,22 @@ class AuthServiceTest {
     }
 
     @Test
+    fun `로그아웃 상태를 Redis에서 확인하지 못하면 리프레시를 거부하고 503을 던진다`() {
+        val token = "refresh-token-redis-down"
+        given(jwtTokenProvider.validateToken(token)).willReturn(true)
+        given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
+        given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member()))
+        given(jwtTokenProvider.getIssuedAt(token)).willReturn(Date(1_000L))
+        given(valueOperations.get("auth:logout:1")).willThrow(RedisConnectionFailureException("down"))
+
+        assertThatThrownBy {
+            authService.refresh(AuthDto.RefreshTokenRequest(refreshToken = token))
+        }.isInstanceOf(ServiceUnavailableException::class.java)
+        verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString(), any())
+    }
+
+    @Test
     fun `탈퇴한 회원의 리프레시 토큰은 거부된다`() {
         val token = "refresh-token-inactive-member"
         given(jwtTokenProvider.validateToken(token)).willReturn(true)
@@ -338,11 +445,12 @@ class AuthServiceTest {
 
     @Test
     fun `로그아웃하면 해당 회원의 로그아웃 시점이 Redis에 기록된다`() {
+        given(jwtTokenProvider.accessTokenTtlMillis()).willReturn(3_600_000L)
         given(jwtTokenProvider.refreshTokenTtlMillis()).willReturn(1_209_600_000L)
 
         authService.logout(1L)
 
-        verify(valueOperations).set(eq("auth:logout:1"), anyString(), any(Duration::class.java))
+        verify(valueOperations).set(eq("auth:logout:1"), anyString(), eq(Duration.ofMillis(1_209_600_000L)))
     }
 
     @Test
@@ -350,5 +458,93 @@ class AuthServiceTest {
         authService.logout(null)
 
         verify(redisTemplate, never()).opsForValue()
+    }
+
+    @Test
+    fun `로그인하면 기기 세션을 등록하고 같은 세션 ID를 리프레시 jti와 액세스 sid에 넣는다`() {
+        val existing = member()
+        given(memberRepository.findByEmail("user@example.com")).willReturn(existing)
+        given(passwordEncoder.matches("password123", "encoded-password")).willReturn(true)
+        given(jwtTokenProvider.refreshTokenTtlMillis()).willReturn(1_209_600_000L)
+        given(jwtTokenProvider.generateAccessToken(eq(1L), eq("USER") ?: "USER", anyString() ?: "")).willReturn("access-token")
+        given(jwtTokenProvider.generateRefreshToken(eq(1L), anyString() ?: "")).willReturn("refresh-token")
+
+        authService.login(AuthDto.LoginRequest("user@example.com", "password123"))
+
+        val sessionKey = org.mockito.ArgumentCaptor.forClass(String::class.java)
+        verify(valueOperations).set(sessionKey.capture() ?: "", eq("1") ?: "1", eq(Duration.ofMillis(1_209_600_000L)) ?: Duration.ZERO)
+        val sessionId = sessionKey.value.removePrefix("auth:session:")
+        verify(jwtTokenProvider).generateRefreshToken(1L, sessionId)
+        verify(jwtTokenProvider).generateAccessToken(1L, "USER", sessionId)
+    }
+
+    @Test
+    fun `기기 세션이 끊긴 리프레시 토큰은 거부한다`() {
+        val token = "device-refresh-token"
+        given(jwtTokenProvider.validateToken(token)).willReturn(true)
+        given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
+        given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
+        given(jwtTokenProvider.getJti(token)).willReturn("s1")
+        given(memberRepository.findById(1L)).willReturn(Optional.of(member()))
+        given(jwtTokenProvider.getIssuedAt(token)).willReturn(Date(1_000L))
+        given(valueOperations.multiGet(listOf("auth:logout:1", "auth:session:s1"))).willReturn(listOf(null, null))
+
+        assertThatThrownBy { authService.refresh(AuthDto.RefreshTokenRequest(refreshToken = token)) }
+            .isInstanceOf(UnauthorizedException::class.java)
+    }
+
+    @Test
+    fun `기기별 로그아웃은 그 리프레시 토큰의 세션만 지우고 전체 로그아웃 시각은 쓰지 않는다`() {
+        val token = "device-refresh-token"
+        given(jwtTokenProvider.validateToken(token)).willReturn(true)
+        given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
+        given(jwtTokenProvider.getJti(token)).willReturn("s1")
+
+        authService.logoutDevice(token)
+
+        verify(redisTemplate).delete("auth:session:s1")
+        verify(valueOperations, never()).set(anyString(), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `jti가 없는 예전 리프레시 토큰으로 기기별 로그아웃하면 그 회원 전체를 로그아웃한다`() {
+        val token = "legacy-refresh-token"
+        given(jwtTokenProvider.validateToken(token)).willReturn(true)
+        given(jwtTokenProvider.getTokenType(token)).willReturn(JwtTokenProvider.TOKEN_TYPE_REFRESH)
+        given(jwtTokenProvider.getSubjectId(token)).willReturn(1L)
+        given(jwtTokenProvider.accessTokenTtlMillis()).willReturn(3_600_000L)
+        given(jwtTokenProvider.refreshTokenTtlMillis()).willReturn(1_209_600_000L)
+
+        authService.logoutDevice(token)
+
+        verify(valueOperations).set(eq("auth:logout:1") ?: "", anyString(), eq(Duration.ofMillis(1_209_600_000L)) ?: Duration.ZERO)
+    }
+
+    @Test
+    fun `매장 비밀번호 변경은 현재 비밀번호가 틀리면 저장하지도 토큰을 끊지도 않는다`() {
+        val account = com.gy.smartorder.store.StoreAccount(storeId = 9L, storeCode = "s9", password = "encoded-old")
+        given(storeAccountRepository.findByStoreId(9L)).willReturn(account)
+        given(passwordEncoder.matches("wrong", "encoded-old")).willReturn(false)
+
+        assertThatThrownBy {
+            authService.changeStorePassword(9L, AuthDto.StorePasswordChangeRequest("wrong", "new-password"))
+        }.isInstanceOf(UnauthorizedException::class.java)
+
+        assertThat(account.password).isEqualTo("encoded-old")
+        verify(valueOperations, never()).set(anyString(), anyString(), any(Duration::class.java))
+    }
+
+    @Test
+    fun `매장 비밀번호를 바꾸면 새 해시로 저장하고 그 매장 토큰을 끊는다`() {
+        val account = com.gy.smartorder.store.StoreAccount(storeId = 9L, storeCode = "s9", password = "encoded-old")
+        given(storeAccountRepository.findByStoreId(9L)).willReturn(account)
+        given(passwordEncoder.matches("old-password", "encoded-old")).willReturn(true)
+        given(passwordEncoder.encode("new-password")).willReturn("encoded-new")
+        given(jwtTokenProvider.accessTokenTtlMillis()).willReturn(3_600_000L)
+
+        authService.changeStorePassword(9L, AuthDto.StorePasswordChangeRequest("old-password", "new-password"))
+
+        assertThat(account.password).isEqualTo("encoded-new")
+        verify(valueOperations).set(eq("auth:store-logout:9") ?: "", anyString(), eq(Duration.ofMillis(3_600_000L)) ?: Duration.ZERO)
     }
 }

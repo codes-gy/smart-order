@@ -1,5 +1,6 @@
 package com.gy.smartorder.category
 
+import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
 import com.gy.smartorder.category.CategoryDto
@@ -23,7 +24,7 @@ class CategoryService (
             ?: throw NotFoundException("STORE_NOT_FOUND", "해당 매장을 찾을 수 없습니다. id=$storeId")
 
         if (categoryRepository.existsByStoreIdAndName(storeId, req.name)) {
-            throw IllegalArgumentException("이미 해당 매장에 존재하는 카테고리명입니다.")
+            throw ConflictException("DUPLICATE_CATEGORY_NAME", "이미 해당 매장에 존재하는 카테고리명입니다.")
         }
 
         val category = Category(
