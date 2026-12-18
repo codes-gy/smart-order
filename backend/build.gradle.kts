@@ -55,7 +55,7 @@ dependencies {
     runtimeOnly("io.micrometer:micrometer-registry-prometheus") // /actuator/prometheus (docs/adr/0014)
 
     //Swagger
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.5")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
 
     //JWT
     implementation("io.jsonwebtoken:jjwt-api:0.12.6")
