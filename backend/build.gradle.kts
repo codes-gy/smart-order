@@ -38,7 +38,7 @@ dependencies {
     developmentOnly("org.springframework.boot:spring-boot-devtools")
 
     //External Services & Utilities
-    implementation("me.paulschwarz:spring-dotenv:4.0.0")
+    implementation("me.paulschwarz:spring-dotenv:5.1.0")
 
     //DB Drivers
     runtimeOnly("com.h2database:h2")
