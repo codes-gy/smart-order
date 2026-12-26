@@ -4,6 +4,7 @@ import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Button } from "@/components/ui/Button";
 import { OptionSelector } from "@/components/menu/OptionSelector";
 import { useMenuOptions } from "@/hooks/useMenuOptions";
+import { MAX_ITEM_QUANTITY } from "@/utils/constants";
 import type { MenuItem, SelectedOption } from "@/types/menu.types";
 
 export interface MenuOptionSheetConfirmPayload {
@@ -96,6 +97,7 @@ function MenuOptionSheetContent({
               type="button"
               size="sm"
               variant="outline"
+              disabled={options.quantity >= MAX_ITEM_QUANTITY}
               onClick={() => options.setQuantity(options.quantity + 1)}
               aria-label="수량 증가"
             >

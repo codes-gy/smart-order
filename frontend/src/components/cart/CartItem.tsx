@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { IconX } from "@/components/ui/icons";
+import { MAX_ITEM_QUANTITY } from "@/utils/constants";
 import type { CartLineItem } from "@/types/cart.types";
 
 export interface CartItemProps {
@@ -45,6 +46,7 @@ export function CartItem({ line, onQuantityChange, onRemove }: CartItemProps) {
             type="button"
             size="sm"
             variant="outline"
+            disabled={line.quantity >= MAX_ITEM_QUANTITY}
             onClick={() => onQuantityChange(line.lineId, line.quantity + 1)}
             aria-label={`${line.menuName} 수량 증가`}
           >

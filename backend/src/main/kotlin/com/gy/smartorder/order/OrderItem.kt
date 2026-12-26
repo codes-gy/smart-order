@@ -38,7 +38,7 @@ class OrderItem(
     var quantity: Int,
 
     @Column(nullable = false)
-    var totalPrice: Int = price * quantity,
+    var totalPrice: Int = Math.multiplyExact(price, quantity),
 
     /** 선택한 메뉴 옵션(온도, 샷 추가 등) choice ID 목록. 가격 반영은 OrderService.createOrder에서 처리한다. */
     @ElementCollection

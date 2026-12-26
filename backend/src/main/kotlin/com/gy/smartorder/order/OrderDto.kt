@@ -1,11 +1,19 @@
 package com.gy.smartorder.order
 
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.time.LocalDateTime
 
+
+/** 한 항목(같은 메뉴와 옵션)의 최대 수량. 프론트 `utils/constants.ts`의 MAX_ITEM_QUANTITY와 맞춘다(docs/adr/0016). */
+const val MAX_ITEM_QUANTITY = 99
+
+/** 한 주문에 담을 수 있는 최대 항목 수. 프론트 `utils/constants.ts`의 MAX_ORDER_ITEMS와 맞춘다. */
+const val MAX_ORDER_ITEMS = 50
 
 class OrderDto {
 
@@ -22,6 +30,7 @@ class OrderDto {
 
         @field:NotNull(message = "수량은 필수입니다.")
         @field:Min(value = 1, message = "수량은 최소 1개 이상이어야 합니다.")
+        @field:Max(value = MAX_ITEM_QUANTITY.toLong(), message = "한 메뉴는 ${MAX_ITEM_QUANTITY}개까지 주문할 수 있습니다.")
         val quantity: Int?,
 
         /** 선택한 옵션 choice ID 목록. 옵션이 없는 메뉴는 빈 배열을 보낸다. */
@@ -34,6 +43,7 @@ class OrderDto {
         val storeId: Long?,
 
         @field:NotEmpty(message = "최소 하나 이상의 메뉴를 주문해야 합니다.")
+        @field:Size(max = MAX_ORDER_ITEMS, message = "한 번에 ${MAX_ORDER_ITEMS}개 항목까지 주문할 수 있습니다.")
         @field:Valid
         val items: List<OrderItemCreateRequest>,
     )
@@ -55,6 +65,7 @@ class OrderDto {
         val storeId: Long?,
 
         @field:NotEmpty(message = "최소 하나 이상의 메뉴를 주문해야 합니다.")
+        @field:Size(max = MAX_ORDER_ITEMS, message = "한 번에 ${MAX_ORDER_ITEMS}개 항목까지 주문할 수 있습니다.")
         @field:Valid
         val items: List<OrderItemCreateRequest>,
 

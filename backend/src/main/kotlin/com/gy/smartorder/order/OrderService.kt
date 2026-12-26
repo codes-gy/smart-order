@@ -80,24 +80,25 @@ class OrderService(
             val menu = menuRepository.findByIdOrNull(itemReq.menuId!!)
                 ?: throw NotFoundException("MENU_NOT_FOUND", "해당 메뉴를 찾을 수 없습니다. id=${itemReq.menuId}")
             val quantity = itemReq.quantity!!
-            val unitPrice = menu.price + optionsPriceDelta(menu, itemReq.optionChoiceIds)
+            val unitPrice = unitPrice(menu, itemReq.optionChoiceIds)
             val orderItem = OrderItem(
                 menuId = menu.id,
                 menuName = menu.name,
                 price = unitPrice,
                 quantity = quantity,
-                totalPrice = unitPrice * quantity,
+                totalPrice = toAmount(unitPrice.toLong() * quantity),
                 optionChoiceIds = itemReq.optionChoiceIds.toMutableList(),
             )
             order.addOrderItem(orderItem)
         }
 
-        val itemsAmount = order.orderItems.sumOf { it.totalPrice }
+        val itemsAmount = order.orderItems.sumOf { it.totalPrice.toLong() }
         // 같은 키의 동시 요청이 먼저 쿠폰/스탬프를 썼다면 여기서 ConflictException, 주문 저장에서
         // 유니크 제약(DataIntegrityViolationException)이 난다. 둘 다 OrderCreationService가 처리한다.
         val couponDiscount = req.couponId?.let { couponService.redeem(memberId, it) } ?: 0
         val stampDiscount = if (req.useStamp) memberService.redeemStamp(memberId) else 0
-        order.totalPrice = (itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0)
+        // 할인이 더 크면 0원이다. 금액이 넘쳐 음수가 된 값까지 0원으로 바꾸지 않도록 Long으로 계산하고 범위를 확인한다.
+        order.totalPrice = toAmount((itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0))
 
         val savedOrder = orderRepository.save(order)
 
@@ -205,12 +206,25 @@ class OrderService(
         }
     }
 
-    /** 요청한 옵션 choice ID들의 priceDelta 합. 옵션 구조는 validateItems()에서 이미 검증했다. */
-    private fun optionsPriceDelta(menu: Menu, optionChoiceIds: List<Long>): Int =
-        menu.optionGroups
-            .flatMap { it.choices }
-            .filter { choice -> choice.id in optionChoiceIds }
-            .sumOf { it.priceDelta }
+    /** 메뉴 가격에 고른 옵션들의 priceDelta를 더한 1개 단가. 옵션 구조는 validateItems()에서 검증한다. */
+    private fun unitPrice(menu: Menu, optionChoiceIds: List<Long>): Int =
+        toAmount(
+            menu.price + menu.optionGroups
+                .flatMap { it.choices }
+                .filter { choice -> choice.id in optionChoiceIds }
+                .sumOf { it.priceDelta.toLong() },
+        )
+
+    /**
+     * Long으로 계산한 금액을 저장 형식(Int)으로 바꾼다. 음수이거나 Int를 넘으면 잘라 내지 않고 400으로 거절한다.
+     * 메뉴와 옵션 가격에는 상한이 없어, 수량 상한만으로는 넘침을 막지 못한다(docs/adr/0016).
+     */
+    private fun toAmount(amount: Long): Int {
+        if (amount !in 0..Int.MAX_VALUE.toLong()) {
+            throw BadRequestException("ORDER_AMOUNT_OUT_OF_RANGE", "주문 금액이 받을 수 있는 범위를 벗어났어요. 수량을 줄여 주세요.")
+        }
+        return amount.toInt()
+    }
 
     /**
      * 매장이 있고 지금 주문을 받는(OPEN) 상태인지 확인한다. 영업 종료(CLOSED)·일시정지(PAUSED) 매장은 409.
@@ -228,9 +242,11 @@ class OrderService(
      * 메뉴별 판매 가능 여부를 확인해 문제 목록을 돌려준다.
      * - 없는 메뉴, 다른 매장 메뉴, 숨김(HIDDEN) 메뉴는 "판매하지 않는 메뉴"로, 품절은 SOLD_OUT으로 알린다.
      * - 옵션 구조(메뉴 소속, 중복, 필수 그룹, 단일 선택)는 화면 상태가 아니라 요청 자체가 잘못된 것이라 400으로 막는다.
+     * - 항목 금액이나 합계가 저장할 수 있는 범위를 넘어도 400이다. 쿠폰을 쓰기 전에 여기서 걸러진다.
      */
     private fun validateItems(storeId: Long, items: List<OrderDto.OrderItemCreateRequest>): List<OrderDto.OrderIssue> {
         val issues = mutableListOf<OrderDto.OrderIssue>()
+        var itemsAmount = 0L
         items.forEach { itemReq ->
             val menuId = itemReq.menuId!!
             val menu = menuRepository.findByIdOrNull(menuId)
@@ -246,6 +262,7 @@ class OrderService(
                 return@forEach
             }
             validateOptionStructure(menu, itemReq.optionChoiceIds)
+            itemsAmount += toAmount(unitPrice(menu, itemReq.optionChoiceIds).toLong() * itemReq.quantity!!)
             if (menu.status == MenuStatus.SOLD_OUT) {
                 issues.add(
                     OrderDto.OrderIssue(
@@ -272,6 +289,7 @@ class OrderService(
             }
             // NOTE: PRICE_CHANGED는 프론트가 라인별 기대 가격을 보내지 않아(현재 계약상) 비교 대상이 없다.
         }
+        toAmount(itemsAmount)
         return issues
     }
 
