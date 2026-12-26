@@ -44,6 +44,8 @@ export interface BackendOrder {
   packagingType: PackagingType;
   couponId: string | null;
   useStamp: boolean;
+  /** 결제 기한. 결제되지 않은 주문에만 있다 */
+  paymentExpiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 }

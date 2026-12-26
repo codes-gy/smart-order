@@ -4,6 +4,8 @@ import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import type { OrderHistoryItem, OrderStatus } from "@/types/order.types";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
+  PAYMENT_PENDING: "결제 대기",
+  EXPIRED: "결제 시간 만료",
   PENDING: "접수 중",
   ACCEPTED: "접수 완료",
   PREPARING: "제조 중",
@@ -13,6 +15,8 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 };
 
 const STATUS_VARIANT: Record<OrderStatus, BadgeVariant> = {
+  PAYMENT_PENDING: "warning",
+  EXPIRED: "neutral",
   PENDING: "accent",
   ACCEPTED: "accent",
   PREPARING: "accent",
@@ -21,13 +25,13 @@ const STATUS_VARIANT: Record<OrderStatus, BadgeVariant> = {
   CANCELLED: "danger",
 };
 
-const ACTIVE_STATUSES: OrderStatus[] = ["PENDING", "ACCEPTED", "PREPARING", "READY"];
+const ACTIVE_STATUSES: OrderStatus[] = ["PAYMENT_PENDING", "PENDING", "ACCEPTED", "PREPARING", "READY"];
 
 export interface OrderHistoryListItemProps {
   order: OrderHistoryItem;
 }
 
-/** 주문 내역 리스트 아이템. 진행 중인 주문만 추적 페이지로 이동한다 (F-04) */
+/** 주문 내역 리스트 아이템. 진행 중이거나 결제를 기다리는 주문만 추적 페이지로 이동한다 (F-04) */
 export function OrderHistoryListItem({ order }: OrderHistoryListItemProps) {
   const isActive = ACTIVE_STATUSES.includes(order.status);
 

@@ -50,8 +50,11 @@ export interface ConfirmPaymentResponse {
   approvedAt: string;
 }
 
-/** PRD 4.4 주문 상태 전이: PENDING -> ACCEPTED -> PREPARING -> READY -> PICKED_UP (또는 CANCELLED) */
-export type OrderStatus = "PENDING" | "ACCEPTED" | "PREPARING" | "READY" | "PICKED_UP" | "CANCELLED";
+/**
+ * PRD 4.4 주문 상태 전이: PENDING -> ACCEPTED -> PREPARING -> READY -> PICKED_UP (또는 CANCELLED).
+ * 낼 돈이 있는 주문은 PAYMENT_PENDING에서 시작해 결제되면 PENDING, 결제 기한이 지나면 EXPIRED가 된다.
+ */
+export type OrderStatus = "PAYMENT_PENDING" | "EXPIRED" | "PENDING" | "ACCEPTED" | "PREPARING" | "READY" | "PICKED_UP" | "CANCELLED";
 
 /** SSE(또는 REST Polling 폴백)로 전달되는 주문 상태 갱신 이벤트 */
 export interface OrderTrackingEvent {

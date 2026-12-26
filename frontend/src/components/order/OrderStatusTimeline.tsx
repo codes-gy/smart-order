@@ -27,6 +27,10 @@ export function OrderStatusTimeline({ currentStatus }: OrderStatusTimelineProps)
     return <p className="text-center text-sm font-semibold text-danger">주문이 취소됐어요</p>;
   }
 
+  if (currentStatus === "EXPIRED") {
+    return <p className="text-center text-sm font-semibold text-danger">결제되지 않아 취소된 주문이에요</p>;
+  }
+
   const currentIndex = STEP_INDEX[currentStatus] ?? -1;
 
   return (

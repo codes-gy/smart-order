@@ -6,6 +6,10 @@ import type { ConfirmPaymentRequest, ConfirmPaymentResponse } from "@/types/orde
  * 백엔드는 주문 금액과 결제 금액이 같은지만 확인해 결제 기록을 남긴다.
  */
 export const paymentApi = {
+  /** PG SDK 연동 전이라 결제 키를 여기서 만든다. 백엔드는 금액 일치만 확인해 결제 기록을 남긴다. */
+  payOrder: (orderId: string, amount: number): Promise<ConfirmPaymentResponse> =>
+    paymentApi.confirm({ orderId, amount, paymentKey: `pending-pg-${crypto.randomUUID()}` }),
+
   confirm: (request: ConfirmPaymentRequest): Promise<ConfirmPaymentResponse> =>
     apiRequest<ConfirmPaymentResponse, unknown>("/payments/confirm", {
       method: "POST",
