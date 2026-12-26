@@ -28,6 +28,7 @@
 | 쿠폰·스탬프를 읽고-검사하고-고치는 구조라 동시 주문에서 두 번 쓰이고, 동시 적립은 사라졌어요 | 조건부 UPDATE 한 문장(`... where used_at is null`, `stamp_count >= 10`) ([ADR 0005](docs/adr/0005-conditional-update-for-coupon-and-stamp.md)) | 16스레드: 쿠폰 사용 10회 → 1회, 적립 16건 중 2건 → 16건 (H2·PostgreSQL 16) ([기록](docs/troubleshooting/coupon-stamp-race.md)) |
 | 같은 멱등성 키로 동시에 주문하면 진 요청이 500이었어요 | 경합 뒷처리를 주문 트랜잭션 밖으로 ([ADR 0006](docs/adr/0006-idempotent-order-recovery-outside-transaction.md)) | 8건 동시: 500 5건 → 모두 201, 주문 1건 ([기록](docs/troubleshooting/idempotency-key-race-500.md)) |
 | 같은 멱등성 키로 다른 내용의 주문이 와도 처음 주문을 성공으로 돌려줬어요 | 요청 지문(정렬 후 SHA-256)을 주문에 저장해 비교하고, 다르면 409 `IDEMPOTENCY_KEY_REUSED` ([ADR 0015](docs/adr/0015-idempotency-request-fingerprint.md)) | 내용이 다른 8건 동시: 전에는 모두 201, 지금은 201 1건, 409 7건, 주문 1건 |
+| 수량 상한이 없어 4,500원 메뉴를 477,219개 주문하면 금액이 넘쳐 0원 주문이 되고, 그대로 결제가 승인됐어요 | 항목 수량 99개, 주문 항목 50개 상한, Long 계산과 범위 확인, DB CHECK ([ADR 0016](docs/adr/0016-order-quantity-and-amount-limits.md)) | 같은 요청이 201(0원)에서 400으로. 금액이 넘치면 400 `ORDER_AMOUNT_OUT_OF_RANGE` |
 | SSE가 커밋 전에 나가고, 서버가 여러 대면 다른 서버 구독자에게 가지 않았어요 | 커밋 뒤 Redis Pub/Sub으로 모든 서버에 전달 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) | 서버 두 대: B 변경 → A 구독자 0회 → 1회, 롤백 시 미전송 ([기록](docs/troubleshooting/sse-before-commit-and-single-instance.md)) |
 | 프론트가 전부 mock이라 백엔드를 부른 적이 없고, 토큰 갱신·메뉴 필드·SSE 인증이 백엔드와 어긋났어요 | 실제 API 호출 + 계약 차이는 `mappers.ts` 한 곳에서 ([ADR 0008](docs/adr/0008-frontend-calls-backend-through-mappers.md)) | 프론트 api 모듈로 로컬 백엔드 주문→픽업 계약 테스트 통과, 단위 테스트 13건 ([기록](docs/troubleshooting/frontend-mock-contract-mismatch.md)) |
 | 주문 시 매장 영업 상태·메뉴 소속·숨김 메뉴·옵션 구조를 보지 않았어요 | 409 `STORE_NOT_OPEN`/`ORDER_VALIDATION_FAILED`, 400 `INVALID_OPTIONS` | 테스트 9건 중 8건 실패 → 통과 ([기록](docs/troubleshooting/order-validation-store-menu-options.md)) |
@@ -63,6 +64,7 @@
 
 ### 4. Order (주문 처리 및 이력 관리)
 - 주문 생성 직전 재검증(매장 영업 상태, 메뉴 소속·숨김·품절, 필수/단일 선택 옵션), 메뉴·옵션 가격으로 총액 자동 계산
+- 한 항목은 99개, 한 주문은 50개 항목까지. 넘치는 금액은 잘라 내지 않고 400으로 거절
 - **멱등성 키**(`X-Idempotency-Key`, DB 유니크 제약)로 중복 주문 방지. 같은 키가 동시에 와도 주문 하나, 같은 응답. 같은 키로 내용이 다른 주문이 오면 409 `IDEMPOTENCY_KEY_REUSED`(항목 순서와 옵션 순서만 다르면 같은 주문)
 - **주문 스냅샷(Snapshot)** 구조: 주문 당시의 메뉴명과 가격을 별도 저장해 메뉴가 바뀌어도 과거 주문 이력이 유지돼요
 - 점주용 매장별/상태별 주문 목록 조회 (본인 매장만)
@@ -181,9 +183,10 @@ SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD=changeme \
 SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest" --tests "*TokenRevocationIntegrationTest" --tests "*SessionLogoutIntegrationTest"
 
 # prod처럼 Flyway 마이그레이션 + Hibernate validate (빈 PostgreSQL DB 필요, 없으면 건너뜀)
-SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest"
+SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest" --tests "*OrderMigrationTest"
 ```
 
+- 2026-12-27 로컬 결과(수량 상한): Redis와 Flyway DB 환경변수를 주고 전체 **267건, 실패 0, 건너뜀 0**(H2, 마이그레이션 검사는 PostgreSQL 16). 프론트 단위 35건 통과, lint와 build 성공.
 - 2026-12-26 로컬 결과(멱등성 지문): Redis와 Flyway DB 환경변수를 주고 전체 **262건, 실패 0, 건너뜀 0**(H2). `OrderFlowIntegrationTest`, `OrderStatusConcurrencyTest`, `RewardConcurrencyTest`는 PostgreSQL 16에서도 통과. 프론트 단위 29건 통과, lint와 build 성공.
 - 2026-12-05 로컬 결과(4차): Redis·Flyway DB 환경변수를 주면 전체 **252건, 실패 0, 건너뜀 0**(`redis:7-alpine`, PostgreSQL 16). 주문 동시성·환불·거리 검색 테스트는 PostgreSQL 16에서도 통과.
 
@@ -194,7 +197,7 @@ SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gr
 
 ```bash
 cd frontend
-npm test                                         # vitest 단위 테스트(매퍼·SSE 파서·apiClient·JSON-LD, 멱등성 키)
+npm test                                         # vitest 단위 테스트(매퍼, SSE 파서, apiClient, JSON-LD, 멱등성 키, 장바구니 상한)
 npm run lint && npm run build
 
 # 프론트 api 모듈 ↔ 실제 백엔드 계약 테스트 (백엔드·시드 필요, 없으면 건너뜀)

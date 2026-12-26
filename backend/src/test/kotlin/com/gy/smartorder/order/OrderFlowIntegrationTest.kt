@@ -259,4 +259,66 @@ class OrderFlowIntegrationTest @Autowired constructor(
         assertThat(created).hasSize(1)
         assertThat(created.single().totalPrice).isEqualTo(7000)
     }
+
+    private fun validateOrder(items: String) = mockMvc.perform(
+        post("/orders/validate").header("Authorization", memberToken())
+            .contentType(MediaType.APPLICATION_JSON).content("""{"storeId": ${store.id}, "items": [$items]}"""),
+    )
+
+    @Test
+    fun `금액이 Int를 넘는 수량은 400으로 거절하고 주문을 만들지 않는다`() {
+        // 4,500원 메뉴 477,219개는 Int 곱셈에서 음수가 되고, 음수를 0으로 바꾸는 계산 때문에 0원 주문이 됐다.
+        val latte = menuRepository.save(Menu(category = menu.category, name = "라떼", price = 4500))
+        val key = "overflow-${System.nanoTime()}"
+
+        createOrder(key, items = itemJson(latte.id, 477_219))
+            .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+
+        assertThat(orderRepository.findByIdempotencyKey(key)).isNull()
+    }
+
+    @Test
+    fun `한 항목 수량은 99개까지 받고 100개부터 주문과 사전 검증 모두 400이다`() {
+        val key = "quantity-limit-${System.nanoTime()}"
+
+        createOrder("$key-99", items = itemJson(quantity = 99))
+            .andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(396_000))
+        validateOrder(itemJson(quantity = 99)).andExpect(status().isOk).andExpect(jsonPath("$.isValid").value(true))
+
+        createOrder("$key-100", items = itemJson(quantity = 100)).andExpect(status().isBadRequest)
+        validateOrder(itemJson(quantity = 100)).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `한 주문의 항목은 50개까지 받고 51개부터 주문과 사전 검증 모두 400이다`() {
+        val key = "items-limit-${System.nanoTime()}"
+        fun lines(count: Int) = List(count) { itemJson(quantity = 1) }.joinToString(",")
+
+        createOrder("$key-50", items = lines(50))
+            .andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(200_000))
+        validateOrder(lines(50)).andExpect(status().isOk)
+
+        createOrder("$key-51", items = lines(51)).andExpect(status().isBadRequest)
+        validateOrder(lines(51)).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `수량 상한 안이어도 금액이 Int를 넘으면 400이고 쿠폰을 쓰지 않는다`() {
+        val pricey = menuRepository.save(Menu(category = menu.category, name = "고가 메뉴", price = 1_500_000_000))
+        val coupon = couponRepository.save(
+            Coupon(memberId = memberId, name = "1,000원", discountAmount = 1000, expiresAt = LocalDateTime.now().plusDays(1)),
+        )
+        val key = "amount-limit-${System.nanoTime()}"
+
+        // 한 항목이 넘는 경우와, 항목은 각각 괜찮은데 합계가 넘는 경우
+        listOf(itemJson(pricey.id, 2), "${itemJson(pricey.id, 1)}, ${itemJson(pricey.id, 1)}").forEach { items ->
+            createOrder(key, couponId = coupon.id, items = items)
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("ORDER_AMOUNT_OUT_OF_RANGE"))
+            validateOrder(items)
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("ORDER_AMOUNT_OUT_OF_RANGE"))
+        }
+
+        assertThat(orderRepository.findByIdempotencyKey(key)).isNull()
+        assertThat(couponRepository.findById(coupon.id).get().usedAt).isNull()
+    }
 }

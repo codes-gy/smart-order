@@ -129,8 +129,4 @@ class Order(
     fun updateStatus(status: OrderStatus) {
         this.status = status
     }
-
-    fun calculateTotalPrice() {
-        this.totalPrice = orderItems.sumOf { it.totalPrice }
-    }
 }

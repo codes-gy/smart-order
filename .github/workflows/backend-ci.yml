@@ -114,4 +114,4 @@ jobs:
           SMARTORDER_IT_FLYWAY_URL: jdbc:postgresql://localhost:5432/smartorder_flyway
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE smartorder_flyway"
-          ./gradlew test --tests '*FlywaySchemaValidationTest'
+          ./gradlew test --tests '*FlywaySchemaValidationTest' --tests '*OrderMigrationTest'
