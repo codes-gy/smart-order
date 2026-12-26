@@ -73,12 +73,14 @@ export function CheckoutRouter() {
 
         {checkout.isError && (
           <ErrorAlert
+            title={checkout.isKeyReused ? "앞서 보낸 주문과 내용이 달라요" : undefined}
             description={
               checkout.error instanceof ApiError
                 ? checkout.error.message
                 : "결제에 실패했어요. 다시 시도해주세요."
             }
-            onRetry={checkout.submit}
+            onRetry={checkout.isKeyReused ? checkout.viewHistory : checkout.submit}
+            retryLabel={checkout.isKeyReused ? "주문 내역 확인" : undefined}
           />
         )}
       </main>

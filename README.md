@@ -1,6 +1,6 @@
 # ☕ 카페 실시간 선주문 & 픽업 플랫폼 (smart-order)
 
-> 출근 시간 선주문·매장 주문 큐·SSE 주문 추적을 갖춘 Kotlin/Spring Boot 백엔드 + Next.js PWA 프론트. 1~4차에 걸쳐 권한·동시성·주문 검증·토큰 무효화·환불 흐름을 고치고, mock이던 프론트를 실제 API에 연결했어요. 백엔드 테스트 252건(Redis·PostgreSQL 필요 포함) 통과, 로컬 부하 테스트에서 초당 약 115건 주문 흐름을 오류 없이 처리(2026-12-05, 개발 PC 1대).
+> 출근 시간 선주문·매장 주문 큐·SSE 주문 추적을 갖춘 Kotlin/Spring Boot 백엔드 + Next.js PWA 프론트. 1~4차에 걸쳐 권한·동시성·주문 검증·토큰 무효화·환불 흐름을 고치고, mock이던 프론트를 실제 API에 연결했어요. 백엔드 테스트 262건(Redis·PostgreSQL 필요 포함) 통과, 로컬 부하 테스트에서 초당 약 115건 주문 흐름을 오류 없이 처리(2026-12-05, 개발 PC 1대).
 
 **바쁜 출근 시간, 기다림 없는 간편한 음료 주문!**
 출근 시간대 주문을 받아 처리하고, 매장의 조리/픽업 상태를 실시간(SSE)으로 고객에게 알려 주는 스마트오더 플랫폼이에요.
@@ -27,6 +27,7 @@
 | "커서 페이징" 매장 목록이 실제로는 전체 조회 + 메모리 정렬 + offset이었어요 | DB에서 거리 계산 + (거리, id) keyset 커서 ([ADR 0004](docs/adr/0004-db-keyset-cursor-for-store-list.md)) | 페이지 사이 매장 추가 시 중복 제거. 매장 3개 기준 p95 5.43ms(30회/초)·34.58ms(150회/초) ([기록](docs/troubleshooting/store-list-offset-disguised-as-cursor.md), [부하 테스트](docs/load-test.md)) |
 | 쿠폰·스탬프를 읽고-검사하고-고치는 구조라 동시 주문에서 두 번 쓰이고, 동시 적립은 사라졌어요 | 조건부 UPDATE 한 문장(`... where used_at is null`, `stamp_count >= 10`) ([ADR 0005](docs/adr/0005-conditional-update-for-coupon-and-stamp.md)) | 16스레드: 쿠폰 사용 10회 → 1회, 적립 16건 중 2건 → 16건 (H2·PostgreSQL 16) ([기록](docs/troubleshooting/coupon-stamp-race.md)) |
 | 같은 멱등성 키로 동시에 주문하면 진 요청이 500이었어요 | 경합 뒷처리를 주문 트랜잭션 밖으로 ([ADR 0006](docs/adr/0006-idempotent-order-recovery-outside-transaction.md)) | 8건 동시: 500 5건 → 모두 201, 주문 1건 ([기록](docs/troubleshooting/idempotency-key-race-500.md)) |
+| 같은 멱등성 키로 다른 내용의 주문이 와도 처음 주문을 성공으로 돌려줬어요 | 요청 지문(정렬 후 SHA-256)을 주문에 저장해 비교하고, 다르면 409 `IDEMPOTENCY_KEY_REUSED` ([ADR 0015](docs/adr/0015-idempotency-request-fingerprint.md)) | 내용이 다른 8건 동시: 전에는 모두 201, 지금은 201 1건, 409 7건, 주문 1건 |
 | SSE가 커밋 전에 나가고, 서버가 여러 대면 다른 서버 구독자에게 가지 않았어요 | 커밋 뒤 Redis Pub/Sub으로 모든 서버에 전달 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) | 서버 두 대: B 변경 → A 구독자 0회 → 1회, 롤백 시 미전송 ([기록](docs/troubleshooting/sse-before-commit-and-single-instance.md)) |
 | 프론트가 전부 mock이라 백엔드를 부른 적이 없고, 토큰 갱신·메뉴 필드·SSE 인증이 백엔드와 어긋났어요 | 실제 API 호출 + 계약 차이는 `mappers.ts` 한 곳에서 ([ADR 0008](docs/adr/0008-frontend-calls-backend-through-mappers.md)) | 프론트 api 모듈로 로컬 백엔드 주문→픽업 계약 테스트 통과, 단위 테스트 13건 ([기록](docs/troubleshooting/frontend-mock-contract-mismatch.md)) |
 | 주문 시 매장 영업 상태·메뉴 소속·숨김 메뉴·옵션 구조를 보지 않았어요 | 409 `STORE_NOT_OPEN`/`ORDER_VALIDATION_FAILED`, 400 `INVALID_OPTIONS` | 테스트 9건 중 8건 실패 → 통과 ([기록](docs/troubleshooting/order-validation-store-menu-options.md)) |
@@ -62,7 +63,7 @@
 
 ### 4. Order (주문 처리 및 이력 관리)
 - 주문 생성 직전 재검증(매장 영업 상태, 메뉴 소속·숨김·품절, 필수/단일 선택 옵션), 메뉴·옵션 가격으로 총액 자동 계산
-- **멱등성 키**(`X-Idempotency-Key`, DB 유니크 제약)로 중복 주문 방지. 같은 키가 동시에 와도 주문 하나, 같은 응답
+- **멱등성 키**(`X-Idempotency-Key`, DB 유니크 제약)로 중복 주문 방지. 같은 키가 동시에 와도 주문 하나, 같은 응답. 같은 키로 내용이 다른 주문이 오면 409 `IDEMPOTENCY_KEY_REUSED`(항목 순서와 옵션 순서만 다르면 같은 주문)
 - **주문 스냅샷(Snapshot)** 구조: 주문 당시의 메뉴명과 가격을 별도 저장해 메뉴가 바뀌어도 과거 주문 이력이 유지돼요
 - 점주용 매장별/상태별 주문 목록 조회 (본인 매장만)
 - **주문 상태 라이프사이클 관리**: `PENDING → ACCEPTED → PREPARING → READY → PICKED_UP`, 취소는 조리 중까지. 규칙 밖 전이는 409 `INVALID_TRANSITION`
@@ -183,6 +184,7 @@ SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTe
 SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest"
 ```
 
+- 2026-12-26 로컬 결과(멱등성 지문): Redis와 Flyway DB 환경변수를 주고 전체 **262건, 실패 0, 건너뜀 0**(H2). `OrderFlowIntegrationTest`, `OrderStatusConcurrencyTest`, `RewardConcurrencyTest`는 PostgreSQL 16에서도 통과. 프론트 단위 29건 통과, lint와 build 성공.
 - 2026-12-05 로컬 결과(4차): Redis·Flyway DB 환경변수를 주면 전체 **252건, 실패 0, 건너뜀 0**(`redis:7-alpine`, PostgreSQL 16). 주문 동시성·환불·거리 검색 테스트는 PostgreSQL 16에서도 통과.
 
 - 2026-12-05 로컬 결과(3차): 전체 **210건, 실패 0**. Redis 없이 5건 건너뜀(Redis 필요 테스트), `redis:7-alpine` 컨테이너를 `SMARTORDER_IT_REDIS_PORT`로 주면 건너뜀 0.
@@ -192,7 +194,7 @@ SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gr
 
 ```bash
 cd frontend
-npm test                                         # vitest 단위 테스트(매퍼·SSE 파서·apiClient·JSON-LD)
+npm test                                         # vitest 단위 테스트(매퍼·SSE 파서·apiClient·JSON-LD, 멱등성 키)
 npm run lint && npm run build
 
 # 프론트 api 모듈 ↔ 실제 백엔드 계약 테스트 (백엔드·시드 필요, 없으면 건너뜀)
@@ -216,7 +218,7 @@ E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' n
 - **waitingOrderCount**: 매장 목록 응답에서 항상 0이에요(집계 미구현).
 - **토큰 무효화**([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)): Redis가 회원·매장 인증의 필수 의존성이에요 — Redis에 닿지 못하면 회원 API와 매장 API는 503이에요(공개 조회는 계속 동작). 기기별 로그아웃은 4차에 추가했지만([ADR 0010](docs/adr/0010-device-sessions-by-refresh-token-jti.md)) 4차 이전 발급 토큰은 만료(최대 14일)까지 기기별로 끊을 수 없어요. 매장 토큰도 이제 Redis를 확인해 Redis 장애 시 POS도 503이에요([ADR 0011](docs/adr/0011-revoke-store-admin-tokens-on-logout-and-password-change.md)). JWT `iat`가 초 단위라 로그아웃 직후 1초 안에 다시 로그인한 토큰도 거부될 수 있어요. 운영 네트워크에서의 Redis 조회 지연은 미측정이에요.
 - **실패 뒤 같은 트랜잭션 재조회**: `AuthService.signup`의 중복 가입 처리도 유니크 제약 실패 뒤 같은 트랜잭션에서 다시 조회해요(주문과 같은 구조, [ADR 0006](docs/adr/0006-idempotent-order-recovery-outside-transaction.md)). 동시 가입 시 409 대신 500이 날 수 있어요(미검증).
-- **프론트**: 브라우저로 화면을 눌러 본 확인은 하지 않았어요(계약 테스트로 대신). 카카오/애플 SDK 미연동이라 소셜 로그인은 실패해요. 결제는 PG 연동 전이라 화면에서 만든 결제 키를 보내요. 메뉴는 카테고리 수만큼 요청해요.
+- **프론트**: 브라우저로 화면을 눌러 본 확인은 결제 화면의 재시도와 키 재사용 거절(응답은 가짜)만 했어요(나머지는 계약 테스트로 대신). 카카오/애플 SDK 미연동이라 소셜 로그인은 실패해요. 결제는 PG 연동 전이라 화면에서 만든 결제 키를 보내요. 메뉴는 카테고리 수만큼 요청해요.
 - **로컬 부하 수치**: 개발 PC 한 대에서 k6·백엔드·DB를 함께 돌린 값이라 운영 성능을 뜻하지 않아요. 병목 지점은 측정하지 않았어요.
 - **문서**: `backend/CLAUDE.md`가 가리키는 `backend/PROGRESS.md`가 저장소에 없어요.
 

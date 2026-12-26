@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service
  * 주문 유니크 제약(DataIntegrityViolationException)으로 실패하며 각자의 트랜잭션이 롤백된다.
  * 실패한 트랜잭션 안에서 다시 조회하면 Hibernate 세션이 깨져 500이 나므로(통합 테스트에서 8건 중 5건),
  * 롤백이 끝난 뒤 새 읽기로 먼저 만들어진 주문을 찾아 그대로 돌려준다.
+ * 먼저 만들어진 주문과 요청 내용이 다르면 돌려주지 않고 409 `IDEMPOTENCY_KEY_REUSED`가 난다(docs/adr/0015).
  */
 @Service
 class OrderCreationService(
@@ -36,10 +37,10 @@ class OrderCreationService(
         return try {
             orderService.createOrder(req, idempotencyKey, memberId)
         } catch (ex: DataIntegrityViolationException) {
-            orderService.findByIdempotencyKey(idempotencyKey, memberId) ?: throw ex
+            orderService.findByIdempotencyKey(idempotencyKey, memberId, req.fingerprint()) ?: throw ex
         } catch (ex: ConflictException) {
             if (ex.code !in RACE_CONFLICT_CODES) throw ex
-            orderService.findByIdempotencyKey(idempotencyKey, memberId) ?: throw ex
+            orderService.findByIdempotencyKey(idempotencyKey, memberId, req.fingerprint()) ?: throw ex
         }
     }
 }

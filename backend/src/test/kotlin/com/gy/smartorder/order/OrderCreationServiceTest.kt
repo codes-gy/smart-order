@@ -40,7 +40,7 @@ class OrderCreationServiceTest {
     @Test
     fun `같은 키의 동시 요청이 먼저 주문을 저장해 유니크 제약에 걸리면 그 주문을 돌려준다`() {
         given(orderService.createOrder(request, "body-key", 1L)).willThrow(DataIntegrityViolationException("dup"))
-        given(orderService.findByIdempotencyKey("body-key", 1L)).willReturn(existing)
+        given(orderService.findByIdempotencyKey("body-key", 1L, request.fingerprint())).willReturn(existing)
 
         assertThat(creationService.createOrder(request, null, 1L)).isEqualTo(existing)
     }
@@ -50,16 +50,26 @@ class OrderCreationServiceTest {
         listOf("COUPON_ALREADY_USED", "STAMP_NOT_ENOUGH").forEach { code ->
             reset(orderService)
             given(orderService.createOrder(request, "body-key", 1L)).willThrow(ConflictException(code, "경합"))
-            given(orderService.findByIdempotencyKey("body-key", 1L)).willReturn(existing)
+            given(orderService.findByIdempotencyKey("body-key", 1L, request.fingerprint())).willReturn(existing)
 
             assertThat(creationService.createOrder(request, null, 1L)).isEqualTo(existing)
         }
     }
 
     @Test
+    fun `경합에서 졌는데 먼저 만들어진 주문과 내용이 다르면 그 주문을 돌려주지 않고 거절한다`() {
+        given(orderService.createOrder(request, "body-key", 1L)).willThrow(DataIntegrityViolationException("dup"))
+        given(orderService.findByIdempotencyKey("body-key", 1L, request.fingerprint()))
+            .willThrow(ConflictException("IDEMPOTENCY_KEY_REUSED", "다른 내용"))
+
+        assertThatThrownBy { creationService.createOrder(request, null, 1L) }
+            .hasFieldOrPropertyWithValue("code", "IDEMPOTENCY_KEY_REUSED")
+    }
+
+    @Test
     fun `쿠폰이 진짜로 이미 사용됐고 같은 키의 주문도 없으면 409를 그대로 던진다`() {
         given(orderService.createOrder(request, "body-key", 1L)).willThrow(ConflictException("COUPON_ALREADY_USED", "이미 사용한 쿠폰이에요."))
-        given(orderService.findByIdempotencyKey("body-key", 1L)).willReturn(null)
+        given(orderService.findByIdempotencyKey("body-key", 1L, request.fingerprint())).willReturn(null)
 
         assertThatThrownBy { creationService.createOrder(request, null, 1L) }
             .isInstanceOf(ConflictException::class.java)
