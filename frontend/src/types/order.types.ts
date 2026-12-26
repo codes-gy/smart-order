@@ -30,7 +30,7 @@ export interface CreateOrderRequest {
   packagingType: PackagingType;
   couponId: ID | null;
   useStamp: boolean;
-  /** 클라이언트에서 생성한 멱등성 키. 동일 키로 재요청 시 서버는 같은 주문을 반환해야 한다 */
+  /** 클라이언트에서 생성한 멱등성 키. 동일 키로 재요청 시 서버는 같은 주문을 반환하고, 내용이 다르면 409로 거절한다 */
   idempotencyKey: string;
 }
 
