@@ -28,6 +28,9 @@ spring:
 order:
   events:
     relay: local
+  # 만료 스케줄러는 테스트에서 끈다. 테스트가 UnpaidOrderExpiryScheduler.expireOverdue()를 직접 부른다.
+  payment:
+    expiry-enabled: false
 
 # 환불 재시도 스케줄러는 테스트에서 끈다 — 테스트가 RefundProcessor.retryDueRefunds()를 직접 부른다.
 payment:

@@ -1,6 +1,6 @@
 # 0003. 주문 상태 전이 규칙을 OrderStatus에 두고, 취소 시 쿠폰·스탬프를 되돌린다
 
-- 상태: 채택
+- 상태: 채택 (결제 전 상태 `PAYMENT_PENDING`과 `EXPIRED`는 [ADR 0017](0017-unpaid-order-state-and-expiry.md)에서 더했어요)
 - 날짜: 2026-12-04
 
 ## 맥락

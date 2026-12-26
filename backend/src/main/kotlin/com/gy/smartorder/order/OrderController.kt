@@ -91,6 +91,15 @@ class OrderController(
         return ResponseEntity.ok(res)
     }
 
+    /** 회원이 결제하지 않은 자기 주문을 취소한다. 결제된 주문은 409 (docs/adr/0017). */
+    @PostMapping("/{orderId}/cancel")
+    fun cancelUnpaidOrder(
+        @AuthenticationPrincipal memberId: Long,
+        @PathVariable orderId: Long,
+    ): ResponseEntity<OrderDto.OrderResponse> {
+        return ResponseEntity.ok(orderService.cancelUnpaidOrder(orderId, memberId))
+    }
+
     /** STORE_ADMIN 본인 매장의 주문만 상태 변경 가능 (IDOR 방지 — 2026-09 보안 점검). */
     @PatchMapping("/{orderId}/status")
     fun updateOrderStatus(

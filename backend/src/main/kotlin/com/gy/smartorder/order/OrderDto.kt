@@ -128,6 +128,8 @@ class OrderDto {
         val couponId: String?,
         val useStamp: Boolean,
         val items: List<OrderItemResponse>,
+        /** 결제 기한. 결제되지 않은 주문에만 있다. */
+        val paymentExpiresAt: LocalDateTime?,
         val createdAt: LocalDateTime,
         val updatedAt: LocalDateTime,
     ) {
@@ -141,6 +143,7 @@ class OrderDto {
                 couponId = order.couponId?.toString(),
                 useStamp = order.useStamp,
                 items = order.orderItems.map { OrderItemResponse.from(it) },
+                paymentExpiresAt = order.paymentExpiresAt,
                 createdAt = order.createdAt,
                 updatedAt = order.updatedAt,
             )
@@ -189,6 +192,8 @@ class OrderDto {
         companion object {
             /** 프론트 orderTrackingMock.ts의 STATUS_MESSAGE와 문구를 맞춘다. */
             private val STATUS_MESSAGE: Map<OrderStatus, String> = mapOf(
+                OrderStatus.PAYMENT_PENDING to "결제를 기다리고 있어요",
+                OrderStatus.EXPIRED to "결제 시간이 지나 주문이 취소됐어요",
                 OrderStatus.PENDING to "주문을 접수하고 있어요",
                 OrderStatus.ACCEPTED to "매장에서 주문을 확인했어요",
                 OrderStatus.PREPARING to "음료를 제조하고 있어요",

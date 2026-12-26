@@ -15,10 +15,13 @@ import com.gy.smartorder.menu.MenuRepository
 import com.gy.smartorder.store.StoreRepository
 import com.gy.smartorder.coupon.CouponService
 import com.gy.smartorder.member.MemberService
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+import java.time.Duration
+import java.time.LocalDateTime
 
 @Service
 @Transactional(readOnly = true)
@@ -31,6 +34,8 @@ class OrderService(
     private val memberService: MemberService,
     private val applicationEventPublisher: ApplicationEventPublisher,
     private val refundProcessor: RefundProcessor,
+    /** 주문을 만든 뒤 결제를 기다리는 시간(docs/adr/0017). */
+    @Value("\${order.payment.expires-in:10m}") private val paymentWindow: Duration = Duration.ofMinutes(10),
 )
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
@@ -100,6 +105,9 @@ class OrderService(
         // 할인이 더 크면 0원이다. 금액이 넘쳐 음수가 된 값까지 0원으로 바꾸지 않도록 Long으로 계산하고 범위를 확인한다.
         order.totalPrice = toAmount((itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0))
 
+        // 낼 돈이 있으면 결제가 승인될 때까지 매장에 보이지 않는다. 0원이면 결제할 것이 없어 바로 접수 대기(PENDING)다.
+        if (order.totalPrice > 0) order.awaitPayment(until = LocalDateTime.now().plus(paymentWindow))
+
         val savedOrder = orderRepository.save(order)
 
         return OrderDto.OrderCreateResponse(orderId = savedOrder.id.toString(), totalAmount = savedOrder.totalPrice)
@@ -140,13 +148,13 @@ class OrderService(
         return OrderDto.OrderResponse.from(order)
     }
 
-    /** 매장 관리자 주문 큐/내역 (F-05). status 미지정 시 전체 내역을 반환한다. */
+    /** 매장 관리자 주문 큐/내역 (F-05). status 미지정 시 전체 내역을 반환한다. 결제되지 않은 주문은 빠진다. */
     fun getOrdersByStore(storeId: Long, status: OrderStatus?, principalStoreId: Long): List<OrderDto.OrderSummaryResponse> {
         assertOwnStore(storeId, principalStoreId)
         val orders = if (status != null) {
-            orderRepository.findByStoreIdAndStatusOrderByCreatedAtDesc(storeId, status)
+            orderRepository.findByStoreIdAndStatusAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId, status)
         } else {
-            orderRepository.findByStoreIdOrderByCreatedAtDesc(storeId)
+            orderRepository.findByStoreIdAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId)
         }
         return orders.map { OrderDto.OrderSummaryResponse.from(it) }
     }
@@ -158,6 +166,9 @@ class OrderService(
         val order = orderRepository.findByIdForUpdate(orderId)
             ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
         assertOwnStore(order.store.id, principalStoreId)
+        if (!order.isVisibleToStore) {
+            throw ConflictException("ORDER_NOT_PAID", "결제되지 않은 주문이라 상태를 바꿀 수 없어요.")
+        }
         val newStatus = req.status!!
         // 같은 상태로의 재요청(네트워크 재시도 등)은 아무것도 바꾸지 않고 현재 상태를 그대로 돌려준다.
         if (order.status == newStatus) {
@@ -180,11 +191,63 @@ class OrderService(
             }
             else -> Unit
         }
+        publishStatusChanged(order)
+        return OrderDto.OrderResponse.from(order)
+    }
+
+    /**
+     * 고객이 결제하지 않은 자기 주문을 취소한다. 쿠폰과 스탬프를 바로 돌려받아 다시 주문할 수 있다.
+     * 이미 취소됐거나 만료된 주문이면 바꿀 것이 없으므로 현재 상태를 그대로 돌려준다. 결제된 주문은 매장만 취소할 수 있다.
+     */
+    @Transactional
+    fun cancelUnpaidOrder(orderId: Long, memberId: Long): OrderDto.OrderResponse {
+        val order = orderRepository.findByIdForUpdate(orderId)
+            ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
+        assertOrderAccess(order, memberId, isStoreAdmin = false)
+        if (order.isVisibleToStore) {
+            throw ConflictException("ORDER_ALREADY_PLACED", "이미 매장에 접수된 주문이에요. 취소는 매장에 문의해 주세요.")
+        }
+        if (order.status == OrderStatus.PAYMENT_PENDING) closeUnpaid(order, OrderStatus.CANCELLED)
+        return OrderDto.OrderResponse.from(order)
+    }
+
+    /**
+     * 결제 기한이 지난 주문을 만료시키고 true를 돌려준다. 그 사이 결제, 취소됐거나 다른 서버가 먼저 만료시켰으면 false.
+     * 결제 승인(PaymentService.confirmPayment)과 같은 행 잠금으로 줄을 서므로 둘 중 하나만 상태를 바꾸고,
+     * 쿠폰과 스탬프도 상태를 바꾼 쪽에서 한 번만 돌려준다.
+     */
+    @Transactional
+    fun expireUnpaidOrder(orderId: Long, now: LocalDateTime): Boolean {
+        val order = orderRepository.findByIdForUpdate(orderId) ?: return false
+        if (order.status != OrderStatus.PAYMENT_PENDING || order.paymentExpiresAt!!.isAfter(now)) return false
+        closeUnpaid(order, OrderStatus.EXPIRED)
+        return true
+    }
+
+    /** 잠근 결제 대기 주문을 끝낸다. 결제 기한은 남겨 두어 매장에는 계속 보이지 않는다. */
+    private fun closeUnpaid(order: Order, status: OrderStatus) {
+        order.updateStatus(status)
+        restoreRewards(order)
+        publishStatusChanged(order)
+    }
+
+    /** 이 요청이 쓰려는 쿠폰이나 스탬프를 회원 본인의 결제 대기 주문이 쓰고 있으면 그 주문 번호. */
+    fun findUnpaidOrderHoldingRewards(memberId: Long, couponId: Long?, useStamp: Boolean): String? {
+        val holder = couponId?.let {
+            orderRepository.findFirstByMemberIdAndStatusAndCouponId(memberId, OrderStatus.PAYMENT_PENDING, it)
+        } ?: if (useStamp) {
+            orderRepository.findFirstByMemberIdAndStatusAndUseStampTrue(memberId, OrderStatus.PAYMENT_PENDING)
+        } else {
+            null
+        }
+        return holder?.id?.toString()
+    }
+
+    private fun publishStatusChanged(order: Order) {
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
         orderRepository.flush()
-        // 구독자에게 바로 보내지 않고 이벤트만 남긴다 — OrderStatusChangedListener가 커밋 뒤에 보낸다.
-        applicationEventPublisher.publishEvent(OrderStatusChangedEvent(orderId, OrderDto.OrderTrackingEvent.from(order)))
-        return OrderDto.OrderResponse.from(order)
+        // 구독자에게 바로 보내지 않고 이벤트만 남긴다. OrderStatusChangedListener가 커밋 뒤에 보낸다.
+        applicationEventPublisher.publishEvent(OrderStatusChangedEvent(order.id, OrderDto.OrderTrackingEvent.from(order)))
     }
 
     /**
@@ -198,7 +261,7 @@ class OrderService(
         return orderEventPublisher.subscribe(orderId, OrderDto.OrderTrackingEvent.from(order))
     }
 
-    /** 취소된 주문에서 쓴 쿠폰·스탬프 리워드를 되돌린다. 결제 환불은 RefundProcessor가 맡는다. */
+    /** 취소되거나 만료된 주문에서 쓴 쿠폰과 스탬프 리워드를 되돌린다. 결제 환불은 RefundProcessor가 맡는다. */
     private fun restoreRewards(order: Order) {
         order.couponId?.let { couponService.restore(order.memberId, it) }
         if (order.useStamp) {
@@ -323,7 +386,7 @@ class OrderService(
             ?: throw NotFoundException("ORDER_NOT_FOUND", "해당 주문을 찾을 수 없습니다. id=$orderId")
 
     private fun assertOrderAccess(order: Order, principalId: Long, isStoreAdmin: Boolean) {
-        val authorized = if (isStoreAdmin) order.store.id == principalId else order.memberId == principalId
+        val authorized = if (isStoreAdmin) order.store.id == principalId && order.isVisibleToStore else order.memberId == principalId
         if (!authorized) {
             throw ForbiddenException("ORDER_ACCESS_DENIED", "본인 주문 또는 소속 매장의 주문만 조회할 수 있습니다.")
         }
