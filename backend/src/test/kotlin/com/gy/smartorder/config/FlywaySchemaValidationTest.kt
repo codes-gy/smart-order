@@ -44,7 +44,7 @@ class FlywaySchemaValidationTest @Autowired constructor(
     fun `모든 마이그레이션이 적용되고 엔티티와 스키마가 일치한다`() {
         // 컨텍스트가 떴다는 것 자체가 validate 통과다. 적용된 마이그레이션이 최신 버전까지 왔는지만 확인한다.
         val applied = flyway.info().applied().map { it.version.version }
-        assertThat(applied).contains("1", "2")
+        assertThat(applied).contains("1", "2", "3")
         assertThat(flyway.info().pending()).isEmpty()
     }
 }

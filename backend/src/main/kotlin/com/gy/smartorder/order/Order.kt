@@ -103,6 +103,13 @@ class Order(
     @Column(name = "idempotency_key", nullable = false, unique = true, length = 100)
     var idempotencyKey: String,
 
+    /**
+     * 주문을 만든 요청 내용의 지문([fingerprint]). 같은 키로 다른 내용이 오면 거절하는 데 쓴다.
+     * 이 열이 생기기 전에 만들어진 주문은 null이고, 그때는 비교하지 않는다.
+     */
+    @Column(name = "request_fingerprint", length = 64, updatable = false)
+    var requestFingerprint: String? = null,
+
     @OneToMany(mappedBy = "order", cascade = [CascadeType.ALL], orphanRemoval = true)
     var orderItems: MutableList<OrderItem> = mutableListOf(),
 

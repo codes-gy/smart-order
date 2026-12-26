@@ -91,15 +91,18 @@ class OrderFlowIntegrationTest @Autowired constructor(
     private fun memberToken(id: Long = memberId) = "Bearer " + jwt.generateAccessToken(id, "USER")
     private fun storeToken(s: Store = store) = "Bearer " + jwt.generateAccessToken(s.id, JwtTokenProvider.ROLE_STORE_ADMIN)
 
-    private fun orderBody(couponId: Long? = null) = """
-        {"storeId": ${store.id}, "items": [{"menuId": ${menu.id}, "quantity": 2, "optionChoiceIds": []}],
+    private fun itemJson(menuId: Long = menu.id, quantity: Int = 2) =
+        """{"menuId": $menuId, "quantity": $quantity, "optionChoiceIds": []}"""
+
+    private fun orderBody(couponId: Long? = null, items: String = itemJson()) = """
+        {"storeId": ${store.id}, "items": [$items],
          "packagingType": "TAKE_OUT", "couponId": ${couponId ?: "null"}, "useStamp": false}
     """.trimIndent()
 
-    private fun createOrder(key: String, couponId: Long? = null, token: String = memberToken()) =
+    private fun createOrder(key: String, couponId: Long? = null, token: String = memberToken(), items: String = itemJson()) =
         mockMvc.perform(
             post("/orders").header("Authorization", token).header("X-Idempotency-Key", key)
-                .contentType(MediaType.APPLICATION_JSON).content(orderBody(couponId)),
+                .contentType(MediaType.APPLICATION_JSON).content(orderBody(couponId, items)),
         )
 
     private fun changeStatus(orderId: Long, status: OrderStatus, token: String = storeToken()) =
@@ -164,6 +167,79 @@ class OrderFlowIntegrationTest @Autowired constructor(
         val results = runConcurrently(8) { createOrder(key).andReturn().response.status }
 
         assertThat(results.map { it.getOrThrow() }).allMatch { it == 201 }
+        assertThat(orderRepository.findAll().count { it.idempotencyKey == key }).isEqualTo(1)
+    }
+
+    @Test
+    fun `같은 멱등성 키로 내용이 다른 주문이 오면 409로 거절하고 처음 주문은 그대로 둔다`() {
+        val key = "idem-reuse-${System.nanoTime()}"
+        createOrder(key).andExpect(status().isCreated)
+
+        createOrder(key, items = itemJson(quantity = 3))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"))
+            .andExpect(jsonPath("$.orderId").doesNotExist())
+
+        val saved = orderRepository.findAll().single { it.idempotencyKey == key }
+        assertThat(saved.totalPrice).isEqualTo(8000)
+        // 거절 뒤에도 처음 내용으로 다시 보내면 처음 주문을 돌려받는다
+        createOrder(key).andExpect(status().isCreated).andExpect(jsonPath("$.orderId").value(saved.id.toString()))
+    }
+
+    @Test
+    fun `항목 순서만 바꿔 같은 키로 다시 보내면 처음 주문을 돌려준다`() {
+        val latte = menuRepository.save(Menu(category = menu.category, name = "라떼", price = 5000))
+        val key = "idem-reorder-${System.nanoTime()}"
+        createOrder(key, items = "${itemJson()}, ${itemJson(latte.id, 1)}").andExpect(status().isCreated)
+
+        createOrder(key, items = "${itemJson(latte.id, 1)}, ${itemJson()}")
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.orderId").value(createdOrderId(key).toString()))
+    }
+
+    @Test
+    fun `지문이 없는 예전 주문은 내용을 비교할 수 없으므로 기존 주문을 돌려준다`() {
+        val key = "idem-legacy-${System.nanoTime()}"
+        val legacy = orderRepository.save(
+            Order(store = store, memberId = memberId, totalPrice = 8000, idempotencyKey = key),
+        )
+
+        createOrder(key, items = itemJson(quantity = 3))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.orderId").value(legacy.id.toString()))
+            .andExpect(jsonPath("$.totalAmount").value(8000))
+    }
+
+    @Test
+    fun `같은 키로 내용이 다른 주문이 동시에 오면 하나만 만들어지고 나머지는 409다`() {
+        val key = "idem-diff-race-${System.nanoTime()}"
+
+        val responses = runConcurrently(8) { i -> createOrder(key, items = itemJson(quantity = i + 1)).andReturn().response }
+            .map { it.getOrThrow() }
+
+        assertThat(responses.count { it.status == 201 }).isEqualTo(1)
+        val rejected = responses.filter { it.status != 201 }
+        assertThat(rejected).allMatch { it.status == 409 && it.contentAsString.contains("IDEMPOTENCY_KEY_REUSED") }
+        // 저장된 주문은 201을 받은 요청의 것이다
+        val saved = orderRepository.findAll().single { it.idempotencyKey == key }
+        val winner = responses.indexOfFirst { it.status == 201 }
+        assertThat(saved.totalPrice).isEqualTo(4000 * (winner + 1))
+    }
+
+    @Test
+    fun `같은 키와 같은 쿠폰으로 내용이 다른 주문이 동시에 와도 진 쪽은 키 재사용으로 거절된다`() {
+        val coupon = couponRepository.save(
+            Coupon(memberId = memberId, name = "1,000원", discountAmount = 1000, expiresAt = LocalDateTime.now().plusDays(1)),
+        )
+        val key = "idem-coupon-race-${System.nanoTime()}"
+
+        val responses = runConcurrently(8) { i ->
+            createOrder(key, couponId = coupon.id, items = itemJson(quantity = i + 1)).andReturn().response
+        }.map { it.getOrThrow() }
+
+        assertThat(responses.count { it.status == 201 }).isEqualTo(1)
+        assertThat(responses.filter { it.status != 201 })
+            .allMatch { it.status == 409 && it.contentAsString.contains("IDEMPOTENCY_KEY_REUSED") }
         assertThat(orderRepository.findAll().count { it.idempotencyKey == key }).isEqualTo(1)
     }
 

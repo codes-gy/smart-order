@@ -52,7 +52,8 @@ class OrderService(
         memberId: Long,
     ): OrderDto.OrderCreateResponse {
         // 같은 키로 이미 만들어진 주문이 있으면 새로 만들지 않고 그대로 재반환한다 (진짜 멱등 동작).
-        findByIdempotencyKey(idempotencyKey, memberId)?.let { return it }
+        val fingerprint = req.fingerprint()
+        findByIdempotencyKey(idempotencyKey, memberId, fingerprint)?.let { return it }
 
         val store = findOpenStoreOrThrow(req.storeId!!)
 
@@ -72,6 +73,7 @@ class OrderService(
             couponId = req.couponId,
             useStamp = req.useStamp,
             idempotencyKey = idempotencyKey,
+            requestFingerprint = fingerprint,
         )
 
         req.items.forEach { itemReq ->
@@ -105,11 +107,19 @@ class OrderService(
     /**
      * 멱등성 키로 이미 만들어진 주문을 찾는다. 키는 전역 유니크라, 다른 회원이 같은 키로 만든 주문이면
      * 그 주문을 돌려주지 않고 409로 막는다(남의 주문 번호·금액 노출 방지).
+     * 본인 주문이어도 요청 내용의 지문이 다르면 409로 막는다. 처음 주문을 돌려주면 바뀐 내용으로 주문된 줄 알게 된다.
      */
-    fun findByIdempotencyKey(idempotencyKey: String, memberId: Long): OrderDto.OrderCreateResponse? {
+    fun findByIdempotencyKey(idempotencyKey: String, memberId: Long, fingerprint: String): OrderDto.OrderCreateResponse? {
         val existing = orderRepository.findByIdempotencyKey(idempotencyKey) ?: return null
         if (existing.memberId != memberId) {
             throw ConflictException("IDEMPOTENCY_KEY_CONFLICT", "이미 다른 주문에 쓰인 멱등성 키예요. 새 키로 다시 시도해 주세요.")
+        }
+        // 지문이 없는 예전 주문은 비교할 수 없으므로 같은 요청으로 본다
+        if (existing.requestFingerprint != null && existing.requestFingerprint != fingerprint) {
+            throw ConflictException(
+                "IDEMPOTENCY_KEY_REUSED",
+                "앞서 보낸 주문과 내용이 달라 주문을 새로 만들지 않았어요. 주문 내역을 확인한 뒤 다시 결제해 주세요.",
+            )
         }
         return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
     }
