@@ -105,6 +105,7 @@ class SecurityConfig(
                 // STORE_ADMIN 토큰의 subject는 storeId라, 막지 않으면 같은 번호의 회원으로 동작해 버린다.
                 authorize("/members/**", hasAnyRole("USER", "ADMIN"))
                 authorize(HttpMethod.POST, "/orders", hasAnyRole("USER", "ADMIN"))
+                authorize(HttpMethod.POST, "/orders/*/cancel", hasAnyRole("USER", "ADMIN"))
                 authorize(HttpMethod.GET, "/orders/me", hasAnyRole("USER", "ADMIN"))
                 authorize("/payments/**", hasAnyRole("USER", "ADMIN"))
 

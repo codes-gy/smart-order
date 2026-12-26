@@ -74,4 +74,19 @@ class OrderMigrationTest {
         assertThatThrownBy { insertItem(1, 4500, 0, 0) }.isInstanceOf(DataIntegrityViolationException::class.java)
         assertThatThrownBy { insertOrder(2, totalPrice = -1) }.isInstanceOf(DataIntegrityViolationException::class.java)
     }
+
+    @Test
+    fun `V5는 결제된 주문과 결제 기록 없는 옛 PENDING 주문을 바꾸지 않고 만료 대상으로도 만들지 않는다`() {
+        migrate("4")
+        insertOrder(1, totalPrice = 4500)
+        jdbc.update("insert into payment (order_id, payment_key, amount, approved_at) values (1, 'mig-pay', 4500, now())")
+        insertOrder(2, totalPrice = 4500)
+        insertOrder(3, totalPrice = 4500, status = "PICKED_UP")
+        val before = jdbc.queryForList("select id, status, updated_at from orders order by id")
+
+        migrate("5")
+
+        assertThat(jdbc.queryForList("select id, status, updated_at from orders order by id")).isEqualTo(before)
+        assertThat(jdbc.queryForObject("select count(*) from orders where payment_expires_at is not null", Int::class.java)).isZero()
+    }
 }

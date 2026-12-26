@@ -12,10 +12,18 @@ import { CheckoutOverlay } from "@/components/cart/CheckoutOverlay";
 import { useCheckout } from "@/hooks/useCheckout";
 import { ApiError } from "@/types/common.types";
 
+const RECOVERY_TEXT = {
+  retry: { title: undefined, label: undefined },
+  history: { title: "앞서 보낸 주문을 확인해 주세요", label: "주문 내역 확인" },
+  unpaidOrder: { title: "결제를 기다리는 주문이 있어요", label: "그 주문 보기" },
+};
+
 /** 결제하기(F-03) 페이지 조립: 재검증 -> 결제 수단 선택 -> 결제 처리/완료 */
 export function CheckoutRouter() {
   const router = useRouter();
   const checkout = useCheckout();
+  const recovery = checkout.recovery.next;
+  const recover = { retry: checkout.submit, history: checkout.viewHistory, unpaidOrder: checkout.viewUnpaidOrder }[recovery];
   const isEmpty = checkout.cart.items.length === 0;
 
   useEffect(() => {
@@ -73,14 +81,14 @@ export function CheckoutRouter() {
 
         {checkout.isError && (
           <ErrorAlert
-            title={checkout.isKeyReused ? "앞서 보낸 주문과 내용이 달라요" : undefined}
+            title={RECOVERY_TEXT[recovery].title}
             description={
               checkout.error instanceof ApiError
                 ? checkout.error.message
                 : "결제에 실패했어요. 다시 시도해주세요."
             }
-            onRetry={checkout.isKeyReused ? checkout.viewHistory : checkout.submit}
-            retryLabel={checkout.isKeyReused ? "주문 내역 확인" : undefined}
+            onRetry={recover}
+            retryLabel={RECOVERY_TEXT[recovery].label}
           />
         )}
       </main>

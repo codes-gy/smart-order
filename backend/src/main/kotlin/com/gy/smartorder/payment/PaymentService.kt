@@ -3,8 +3,11 @@ package com.gy.smartorder.payment
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
+import com.gy.smartorder.order.OrderDto
 import com.gy.smartorder.order.OrderRepository
 import com.gy.smartorder.order.OrderStatus
+import com.gy.smartorder.order.OrderStatusChangedEvent
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -14,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional
 class PaymentService(
     private val paymentRepository: PaymentRepository,
     private val orderRepository: OrderRepository,
+    private val applicationEventPublisher: ApplicationEventPublisher,
 ) {
 
     @Transactional
@@ -45,6 +49,11 @@ class PaymentService(
             throw ConflictException("ORDER_CANCELLED", "취소된 주문은 결제할 수 없어요.")
         }
 
+        // 만료와 결제 승인은 같은 행 잠금으로 줄을 선다. 기한이 지났어도 아직 만료 처리 전이면 결제를 받는다(docs/adr/0017).
+        if (order.status == OrderStatus.EXPIRED) {
+            throw ConflictException("ORDER_EXPIRED", "결제 시간이 지나 주문이 취소됐어요. 사용한 쿠폰과 스탬프는 돌려드렸으니 다시 주문해 주세요.")
+        }
+
         // 같은 주문에 대해 다른 paymentKey로 이미 승인된 결제가 있으면(예: 응답 유실 후 재시도) 기존 결제를 반환한다.
         paymentRepository.findByOrderId(orderId)?.let { existing ->
             return PaymentDto.PaymentConfirmResponse.from(existing)
@@ -62,6 +71,11 @@ class PaymentService(
             )
         }
 
+        // 0원 주문은 만들 때 이미 매장에 접수됐고 PG에 승인이나 환불을 요청할 것이 없어 결제 기록을 남기지 않는다.
+        if (amount == 0) {
+            return PaymentDto.PaymentConfirmResponse(orderId = order.id.toString(), approvedAt = order.createdAt)
+        }
+
         val payment = Payment(
             order = order,
             paymentKey = paymentKey,
@@ -75,6 +89,13 @@ class PaymentService(
             paymentRepository.findByPaymentKey(paymentKey)
                 ?: paymentRepository.findByOrderId(orderId)
                 ?: throw ex
+        }
+
+        // 결제가 승인되면 매장에 보인다. 결제 대기 상태가 생기기 전의 PENDING 주문은 이미 보이므로 그대로 둔다.
+        if (order.status == OrderStatus.PAYMENT_PENDING) {
+            order.markPaid()
+            orderRepository.flush()
+            applicationEventPublisher.publishEvent(OrderStatusChangedEvent(order.id, OrderDto.OrderTrackingEvent.from(order)))
         }
 
         return PaymentDto.PaymentConfirmResponse.from(savedPayment)

@@ -77,6 +77,15 @@ describe.skipIf(!enabled)("프론트 api 모듈 ↔ 실제 백엔드: 주문부�
     const created = await orderApi.create(request);
     expect(created.totalAmount).toBe(4000 + 500 - coupon.discountAmount);
     expect((await orderApi.create(request)).orderId).toBe(created.orderId);
+    // 결제 전에는 매장 큐에 없고, 새로고침 뒤처럼 새 키로 같은 쿠폰을 쓰면 결제 대기 주문을 알려 준다
+    expect((await orderTrackingApi.fetchStatus(created.orderId)).status).toBe("PAYMENT_PENDING");
+    useAuthStore.getState().setStoreSession(await authApi.storeLogin({ storeCode: s.storeCode, password: s.password }));
+    expect((await orderApi.storeQueue(storeId)).map((order) => order.orderId)).not.toContain(created.orderId);
+    await expect(orderApi.create({ ...request, idempotencyKey: crypto.randomUUID() })).rejects.toMatchObject({
+      code: "REWARD_HELD_BY_UNPAID_ORDER",
+      details: { orderId: [created.orderId] },
+    });
+
     const paid = await paymentApi.confirm({ orderId: created.orderId, paymentKey: `e2e-${phone}`, amount: created.totalAmount });
     expect(paid.orderId).toBe(created.orderId);
 
@@ -93,8 +102,7 @@ describe.skipIf(!enabled)("프론트 api 모듈 ↔ 실제 백엔드: 주문부�
     await waitFor(() => opened && events.length >= 1);
     expect(events[0].status).toBe("PENDING");
 
-    // 6) 매장 관리자 로그인 → 주문 큐 → 다음 단계로 네 번
-    useAuthStore.getState().setStoreSession(await authApi.storeLogin({ storeCode: s.storeCode, password: s.password }));
+    // 6) 매장 관리자 주문 큐에서 다음 단계로 네 번
     const queue = await orderApi.storeQueue(storeId);
     expect(queue.map((order) => order.orderId)).toContain(created.orderId);
     let status: OrderStatus = "PENDING";

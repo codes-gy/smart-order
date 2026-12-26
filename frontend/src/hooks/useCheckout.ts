@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { orderApi } from "@/api/orderApi";
 import { paymentApi } from "@/api/paymentApi";
 import { useCouponDiscount } from "@/hooks/useCoupons";
 import { STAMP_REWARD_DISCOUNT } from "@/utils/constants";
 import { useCart, type UseCartResult } from "@/hooks/useCart";
+import { checkoutRecovery, type CheckoutRecovery } from "@/utils/checkoutError";
 import { idempotencyKeyFor, type OrderAttempt } from "@/utils/idempotency";
 import { ApiError } from "@/types/common.types";
 import type { PaymentMethod } from "@/types/payment.types";
@@ -31,18 +32,20 @@ export interface UseCheckoutResult {
   isSubmitting: boolean;
   isError: boolean;
   error: unknown;
-  /** 서버가 같은 키로 이미 다른 내용의 주문을 받았다고 거절했는지. 그 주문이 남아 있으니 내역을 먼저 보게 한다 */
-  isKeyReused: boolean;
+  /** 실패했을 때 고객에게 권할 다음 행동 */
+  recovery: CheckoutRecovery;
   completedOrderId: string | null;
   completedTotal: number | null;
   goToHome: () => void;
   viewTracking: () => void;
   viewHistory: () => void;
+  viewUnpaidOrder: () => void;
 }
 
-/** 결제하기(F-03) 흐름: 재검증 -> 주문 생성(멱등) -> 결제 승인 -> 완료 */
+/** 결제하기(F-03) 흐름: 재검증 -> 주문 생성(멱등) -> 결제 승인(0원이면 생략) -> 완료 */
 export function useCheckout(): UseCheckoutResult {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const cart = useCart();
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("KAKAO_PAY");
   const [step, setStep] = useState<CheckoutStep>("review");
@@ -89,14 +92,10 @@ export function useCheckout(): UseCheckoutResult {
 
       const order = await orderApi.create({ ...content, idempotencyKey: attemptRef.current.key });
 
-      const confirmation = await paymentApi.confirm({
-        orderId: order.orderId,
-        // PG SDK 연동 전이라 결제 키는 화면에서 만든다. 백엔드는 금액 일치만 확인해 결제 기록을 남긴다.
-        paymentKey: `pending-pg-${crypto.randomUUID()}`,
-        amount: order.totalAmount,
-      });
+      // 0원 주문은 만들 때 바로 매장에 접수된다.
+      if (order.totalAmount > 0) await paymentApi.payOrder(order.orderId, order.totalAmount);
 
-      return { order, confirmation };
+      return { order };
     },
     onMutate: () => setStep("processing"),
     onSuccess: ({ order }) => {
@@ -108,11 +107,19 @@ export function useCheckout(): UseCheckoutResult {
     },
     onError: (error) => {
       // 키는 버리지 않는다: 재시도 시 동일 키로 요청해 멱등성을 지킨다.
-      // 다른 주문에 쓰인 키라고 거절됐을 때만 버린다. 같은 키로는 몇 번을 다시 보내도 거절되기 때문이다.
-      if (isKeyReusedError(error)) attemptRef.current = null;
+      // 같은 키로는 몇 번을 다시 보내도 거절되는 오류에서만 버린다(checkoutRecovery).
+      if (!checkoutRecovery(error).keepKey) {
+        attemptRef.current = null;
+        // 주문이 끝나면서 쿠폰과 스탬프가 돌아왔다.
+        queryClient.invalidateQueries({ queryKey: ["auth"] });
+      }
       setStep("review");
     },
+    // 결제에 실패해도 결제 대기 주문은 남으므로 내역에서 바로 보이게 한다.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["orders", "history"] }),
   });
+
+  const recovery = checkoutRecovery(checkoutMutation.error);
 
   return {
     cart,
@@ -130,15 +137,12 @@ export function useCheckout(): UseCheckoutResult {
     isSubmitting: checkoutMutation.isPending,
     isError: checkoutMutation.isError,
     error: checkoutMutation.error,
-    isKeyReused: isKeyReusedError(checkoutMutation.error),
+    recovery,
     completedOrderId,
     completedTotal,
     goToHome: () => router.push("/"),
     viewTracking: () => router.push(completedOrderId ? `/orders/${completedOrderId}/track` : "/"),
     viewHistory: () => router.push("/orders/history"),
+    viewUnpaidOrder: () => router.push(`/orders/${recovery.unpaidOrderId}/track`),
   };
-}
-
-function isKeyReusedError(error: unknown): boolean {
-  return error instanceof ApiError && error.code === "IDEMPOTENCY_KEY_REUSED";
 }

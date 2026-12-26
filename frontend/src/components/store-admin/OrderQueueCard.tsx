@@ -4,6 +4,9 @@ import { Button } from "@/components/ui/Button";
 import type { OrderHistoryItem, OrderStatus } from "@/types/order.types";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
+  // 결제되지 않은 주문은 서버가 매장에 보내지 않는다.
+  PAYMENT_PENDING: "결제 대기",
+  EXPIRED: "결제 시간 만료",
   PENDING: "신규 접수",
   ACCEPTED: "접수됨",
   PREPARING: "제조 중",
@@ -13,6 +16,8 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 };
 
 const STATUS_VARIANT: Record<OrderStatus, BadgeVariant> = {
+  PAYMENT_PENDING: "neutral",
+  EXPIRED: "neutral",
   PENDING: "warning",
   ACCEPTED: "accent",
   PREPARING: "accent",

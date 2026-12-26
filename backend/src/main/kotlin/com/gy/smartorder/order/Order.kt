@@ -24,8 +24,11 @@ import java.time.LocalDateTime
 /**
  * 주문 상태 라이프사이클(PRD 4.4): PENDING -> ACCEPTED -> PREPARING -> READY -> PICKED_UP (또는 CANCELLED).
  * 프론트 `order.types.ts`의 OrderStatus 값과 1:1로 맞춘다 (이전에는 PREPARING이 없고 COMPLETED였음).
+ * 결제할 금액이 있는 주문은 PAYMENT_PENDING에서 시작해, 결제가 승인되면 PENDING이 되고 매장에 보인다(docs/adr/0017).
  */
 enum class OrderStatus {
+    PAYMENT_PENDING, // 결제 대기 (매장에 보이지 않음)
+    EXPIRED,    // 결제 시간이 지나 만료
     PENDING,    // 주문 접수 대기
     ACCEPTED,   // 주문 수락
     PREPARING,  // 조리 중
@@ -35,16 +38,17 @@ enum class OrderStatus {
 
     /**
      * 허용된 다음 상태. 한 단계씩만 앞으로 가고, 취소는 조리가 끝나기 전(PENDING/ACCEPTED/PREPARING)까지만 된다.
-     * PICKED_UP·CANCELLED는 끝 상태라 어디로도 못 간다 — 되돌리기를 막아야 픽업 완료 적립이 반복되지 않는다.
+     * PICKED_UP, CANCELLED, EXPIRED는 끝 상태라 어디로도 못 간다. 되돌리기를 막아야 픽업 완료 적립이 반복되지 않는다.
      */
     fun canTransitionTo(next: OrderStatus): Boolean = next in allowedNext()
 
     private fun allowedNext(): Set<OrderStatus> = when (this) {
+        PAYMENT_PENDING -> setOf(PENDING, CANCELLED, EXPIRED)
         PENDING -> setOf(ACCEPTED, CANCELLED)
         ACCEPTED -> setOf(PREPARING, CANCELLED)
         PREPARING -> setOf(READY, CANCELLED)
         READY -> setOf(PICKED_UP)
-        PICKED_UP, CANCELLED -> emptySet()
+        PICKED_UP, CANCELLED, EXPIRED -> emptySet()
     }
 }
 
@@ -110,6 +114,13 @@ class Order(
     @Column(name = "request_fingerprint", length = 64, updatable = false)
     var requestFingerprint: String? = null,
 
+    /**
+     * 결제 기한. 결제를 기다리는 주문에만 넣고 결제가 승인되면 비운다. 그래서 값이 있으면 한 번도 결제되지 않은
+     * 주문(대기, 만료, 결제 전 취소)이고 매장에는 보이지 않는다. 0원 주문과 이 열이 생기기 전 주문은 처음부터 null이다.
+     */
+    @Column(name = "payment_expires_at")
+    var paymentExpiresAt: LocalDateTime? = null,
+
     @OneToMany(mappedBy = "order", cascade = [CascadeType.ALL], orphanRemoval = true)
     var orderItems: MutableList<OrderItem> = mutableListOf(),
 
@@ -124,6 +135,20 @@ class Order(
     fun addOrderItem(orderItem: OrderItem) {
         orderItems.add(orderItem)
         orderItem.order = this
+    }
+
+    /** 매장이 보고 처리할 수 있는 주문인지. */
+    val isVisibleToStore: Boolean
+        get() = paymentExpiresAt == null
+
+    fun awaitPayment(until: LocalDateTime) {
+        status = OrderStatus.PAYMENT_PENDING
+        paymentExpiresAt = until
+    }
+
+    fun markPaid() {
+        status = OrderStatus.PENDING
+        paymentExpiresAt = null
     }
 
     fun updateStatus(status: OrderStatus) {

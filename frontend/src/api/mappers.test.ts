@@ -65,6 +65,8 @@ describe("주문 상태", () => {
     expect(nextOrderStatus("READY")).toBe("PICKED_UP");
     expect(nextOrderStatus("PICKED_UP")).toBeNull();
     expect(nextOrderStatus("CANCELLED")).toBeNull();
+    expect(nextOrderStatus("PAYMENT_PENDING")).toBeNull();
+    expect(nextOrderStatus("EXPIRED")).toBeNull();
   });
 
   it("REST 폴링 응답(OrderResponse)을 추적 이벤트로 바꾸며 상태 문구를 채운다", () => {
@@ -83,12 +85,14 @@ describe("toQuickReorders", () => {
   const order = (orderId: string, storeId: string, createdAt: string, status: OrderHistoryItem["status"] = "PICKED_UP") =>
     ({ orderId, storeId, storeName: `매장${storeId}`, status, totalAmount: 0, itemsSummary: `요약${orderId}`, createdAt }) as OrderHistoryItem;
 
-  it("매장별 최근 주문 하나씩, 최근순, 취소 주문 제외", () => {
+  it("매장별 최근 주문 하나씩, 최근순, 취소와 결제되지 않은 주문 제외", () => {
     const result = toQuickReorders([
       order("1", "A", "2026-12-01T10:00:00"),
       order("2", "A", "2026-12-03T10:00:00"),
       order("3", "B", "2026-12-04T10:00:00", "CANCELLED"),
       order("4", "C", "2026-12-02T10:00:00"),
+      order("5", "D", "2026-12-05T10:00:00", "PAYMENT_PENDING"),
+      order("6", "C", "2026-12-05T10:00:00", "EXPIRED"),
     ]);
 
     expect(result.map((item) => [item.storeId, item.menuSummary])).toEqual([

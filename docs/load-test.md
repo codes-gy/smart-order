@@ -9,7 +9,8 @@
 1. 매장 목록 `GET /stores?lat&lng&limit=10` (비로그인)
 2. 메뉴 `GET /stores/{id}/categories` → `GET /menus?categoryId=` (비로그인)
 3. 주문 생성 `POST /orders` (회원 토큰, 매번 새 `X-Idempotency-Key`, 아메리카노 + 아이스 옵션)
-4. 매장 수락 `PATCH /orders/{id}/status` → `ACCEPTED` (매장 토큰)
+4. 결제 `POST /payments/confirm` (2026-12-27 추가. 결제된 주문만 매장에 보여서 넣었고, 아래 측정값은 이 단계가 없던 때의 결과예요)
+5. 매장 수락 `PATCH /orders/{id}/status`, `ACCEPTED`로 변경 (매장 토큰)
 
 부하 모양(`ramping-arrival-rate`): 초당 5회에서 30초 동안 피크(`PEAK_RPS`)까지 올리고, 60초 유지, 15초 동안 0으로. 매장 3개 중 무작위, 회원 50명을 돌려 써요(`setup()`에서 `/auth/signup`으로 생성).
 

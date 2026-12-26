@@ -10,6 +10,8 @@ import type { QuickReorderItem } from "@/types/store.types";
 
 /** 백엔드 OrderDto.OrderTrackingEvent.STATUS_MESSAGE와 같은 문구 (REST 폴링 응답에는 message가 없어 여기서 채운다) */
 export const ORDER_STATUS_MESSAGE: Record<OrderStatus, string> = {
+  PAYMENT_PENDING: "결제를 기다리고 있어요",
+  EXPIRED: "결제 시간이 지나 주문이 취소됐어요",
   PENDING: "주문을 접수하고 있어요",
   ACCEPTED: "매장에서 주문을 확인했어요",
   PREPARING: "음료를 제조하고 있어요",
@@ -79,11 +81,13 @@ export function toTrackingEvent(order: BackendOrder): OrderTrackingEvent {
   };
 }
 
-/** 내 주문 내역에서 매장별 가장 최근 주문을 골라 "빠른 재주문" 카드로 만든다(취소 주문 제외, 최근순). */
+const NOT_REORDERABLE: OrderStatus[] = ["CANCELLED", "PAYMENT_PENDING", "EXPIRED"];
+
+/** 내 주문 내역에서 매장별 가장 최근 주문을 골라 "빠른 재주문" 카드로 만든다(취소, 결제되지 않은 주문 제외, 최근순). */
 export function toQuickReorders(history: OrderHistoryItem[], limit = 3): QuickReorderItem[] {
   const latestByStore = new Map<string, OrderHistoryItem>();
   for (const order of history) {
-    if (order.status === "CANCELLED") continue;
+    if (NOT_REORDERABLE.includes(order.status)) continue;
     const prev = latestByStore.get(order.storeId);
     if (!prev || prev.createdAt < order.createdAt) latestByStore.set(order.storeId, order);
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { orderTrackingApi } from "@/api/orderTrackingApi";
 import { POLLING_INTERVAL_MS, SSE_MAX_RECONNECT_ATTEMPTS, SSE_RECONNECT_DELAYS_MS } from "@/utils/constants";
 import type { ConnectionStatus } from "@/types/common.types";
@@ -10,6 +10,8 @@ export interface UseOrderTrackingResult {
   connectionStatus: ConnectionStatus;
   latestEvent: OrderTrackingEvent | null;
   events: OrderTrackingEvent[];
+  /** 지금 상태를 바로 다시 읽는다. 결제나 취소를 한 뒤 실시간 이벤트를 놓쳐도 화면이 바뀌게 한다 */
+  refresh: () => Promise<void>;
 }
 
 /**
@@ -104,9 +106,15 @@ export function useOrderTracking(orderId: string): UseOrderTrackingResult {
     };
   }, [orderId]);
 
+  const refresh = useCallback(async () => {
+    const event = await orderTrackingApi.fetchStatus(orderId);
+    setEvents((prev) => (prev.at(-1)?.status === event.status ? prev : [...prev, event]));
+  }, [orderId]);
+
   return {
     connectionStatus,
     latestEvent: events.at(-1) ?? null,
     events,
+    refresh,
   };
 }

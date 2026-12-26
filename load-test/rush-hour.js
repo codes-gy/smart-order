@@ -1,5 +1,5 @@
 /**
- * 출근 시간 시나리오: 고객이 매장 목록을 보고 → 메뉴를 보고 → 주문하면, 매장이 그 주문을 수락(ACCEPTED)한다.
+ * 출근 시간 시나리오: 고객이 매장 목록과 메뉴를 보고 주문하고 결제하면, 매장이 그 주문을 수락(ACCEPTED)한다.
  * 실행 방법·환경·결과는 docs/load-test.md.
  *
  *   docker run --rm -i --name so-k6 -v "$PWD/load-test:/scripts" -v "<seed 폴더>:/seed" grafana/k6:1.0.0 run \
@@ -40,6 +40,7 @@ export const options = {
     "http_req_duration{name:list_categories}": ["p(95)<800"],
     "http_req_duration{name:list_menus}": ["p(95)<800"],
     "http_req_duration{name:create_order}": ["p(95)<800"],
+    "http_req_duration{name:pay_order}": ["p(95)<800"],
     "http_req_duration{name:accept_order}": ["p(95)<800"],
   },
 };
@@ -84,6 +85,7 @@ export default function (data) {
   });
 
   let orderId = null;
+  let amount = 0;
   group("3. 주문 생성", () => {
     const body = {
       storeId: store.storeId,
@@ -98,12 +100,22 @@ export default function (data) {
     );
     if (check(res, { "주문 201": (r) => r.status === 201 })) {
       orderId = res.json("orderId");
+      amount = res.json("totalAmount");
       orderCreated.add(1);
     }
   });
 
   if (!orderId) return;
-  group("4. 매장 수락", () => {
+  group("4. 결제", () => {
+    const res = http.post(
+      `${BASE_URL}/payments/confirm`,
+      JSON.stringify({ orderId: Number(orderId), paymentKey: `k6-${orderId}`, amount }),
+      { ...json(member), tags: { name: "pay_order" } },
+    );
+    check(res, { "결제 201": (r) => r.status === 201 });
+  });
+
+  group("5. 매장 수락", () => {
     const res = http.patch(
       `${BASE_URL}/orders/${orderId}/status`,
       JSON.stringify({ status: "ACCEPTED" }),

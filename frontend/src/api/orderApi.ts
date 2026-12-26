@@ -1,4 +1,5 @@
 import { apiRequest } from "@/api/apiClient";
+import type { BackendOrder } from "@/api/backendTypes";
 import { nextOrderStatus } from "@/api/mappers";
 import { ApiError } from "@/types/common.types";
 import type {
@@ -47,6 +48,12 @@ export const orderApi = {
 
   history: (): Promise<OrderHistoryItem[]> => apiRequest<OrderHistoryItem[]>("/orders/me"),
 
+  detail: (orderId: string): Promise<BackendOrder> => apiRequest<BackendOrder>(`/orders/${orderId}`),
+
+  /** 고객이 결제하지 않은 자기 주문을 취소한다. 이미 결제된 주문이면 서버가 409로 거절한다 */
+  cancelUnpaid: (orderId: string): Promise<BackendOrder> =>
+    apiRequest<BackendOrder>(`/orders/${orderId}/cancel`, { method: "POST" }),
+
   /** 매장 관리자 대시보드(F-05) 전용 — STORE_ADMIN 토큰 */
   storeQueue: (storeId: string): Promise<OrderHistoryItem[]> =>
     apiRequest<OrderHistoryItem[]>(`/orders/store/${storeId}`, { scope: "store" }),
@@ -60,6 +67,7 @@ export const orderApi = {
     await changeStatus(orderId, next);
   },
 
+  /** 매장이 접수된 주문을 취소한다 */
   cancel: async (orderId: string): Promise<void> => {
     await changeStatus(orderId, "CANCELLED");
   },

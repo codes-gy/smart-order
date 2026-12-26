@@ -27,6 +27,10 @@ spring:
 order:
   events:
     relay: ${ORDER_EVENTS_RELAY:redis}
+  # 결제하지 않은 주문을 기다리는 시간과 만료 검사 주기(docs/adr/0017). 시간을 바꾸면 그 뒤에 만든 주문부터 적용된다.
+  payment:
+    expires-in: ${ORDER_PAYMENT_EXPIRES_IN:10m}
+    expiry-interval-ms: ${ORDER_PAYMENT_EXPIRY_INTERVAL_MS:30000}
 
 # 결제 어댑터와 주문 취소 환불(docs/adr/0012). 실제 PG 어댑터는 아직 없다 — fake는 네트워크를 쓰지 않는다.
 payment:

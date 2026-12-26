@@ -8,10 +8,19 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
 import { ConnectionStatusBadge } from "@/components/order/ConnectionStatusBadge";
 import { OrderStatusTimeline } from "@/components/order/OrderStatusTimeline";
+import { UnpaidOrderCard } from "@/components/order/UnpaidOrderCard";
 import { useOrderTracking } from "@/hooks/useOrderTracking";
 import { usePushNotificationPermission } from "@/hooks/usePushNotificationPermission";
 import { useToast } from "@/hooks/useToast";
 import { vibrate } from "@/utils/vibration";
+import type { ToastVariant } from "@/components/ui/Toast";
+import type { OrderStatus } from "@/types/order.types";
+
+const TOAST_VARIANT: Partial<Record<OrderStatus, ToastVariant>> = {
+  PAYMENT_PENDING: "warning",
+  CANCELLED: "error",
+  EXPIRED: "error",
+};
 
 export interface OrderTrackingRouterProps {
   orderId: string;
@@ -31,7 +40,7 @@ export function OrderTrackingRouter({ orderId }: OrderTrackingRouterProps) {
     lastNotifiedStatusRef.current = event.status;
 
     vibrate([80, 40, 80]);
-    show({ title: event.message, variant: event.status === "CANCELLED" ? "error" : "success" });
+    show({ title: event.message, variant: TOAST_VARIANT[event.status] ?? "success" });
 
     if (push.permission === "granted" && typeof document !== "undefined" && document.hidden) {
       new Notification("스마트오더", { body: event.message });
@@ -52,6 +61,8 @@ export function OrderTrackingRouter({ orderId }: OrderTrackingRouterProps) {
             <Skeleton className="h-16 w-full" />
             <SkeletonText lines={1} />
           </Card>
+        ) : tracking.latestEvent.status === "PAYMENT_PENDING" ? (
+          <UnpaidOrderCard orderId={orderId} onChanged={tracking.refresh} />
         ) : (
           <Card className="space-y-4">
             <OrderStatusTimeline currentStatus={tracking.latestEvent.status} />

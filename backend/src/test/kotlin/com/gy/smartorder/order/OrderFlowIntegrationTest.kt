@@ -10,6 +10,7 @@ import com.gy.smartorder.member.Member
 import com.gy.smartorder.member.MemberRepository
 import com.gy.smartorder.menu.Menu
 import com.gy.smartorder.menu.MenuRepository
+import com.gy.smartorder.payment.PaymentRepository
 import com.gy.smartorder.store.Store
 import com.gy.smartorder.store.StoreRepository
 import com.gy.smartorder.store.StoreStatus
@@ -52,6 +53,8 @@ class OrderFlowIntegrationTest @Autowired constructor(
     private val memberRepository: MemberRepository,
     private val couponRepository: CouponRepository,
     private val orderRepository: OrderRepository,
+    private val paymentRepository: PaymentRepository,
+    private val expiryScheduler: UnpaidOrderExpiryScheduler,
 ) {
     // 이 테스트 프로필엔 Redis가 없다. 회원 토큰 무효화 확인은 무효화 없음(VALID)으로 고정하고,
     // 실제 Redis로 로그아웃·탈퇴 후 거부되는지는 TokenRevocationRedisIntegrationTest가 본다.
@@ -118,6 +121,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
         val key = "flow-${System.nanoTime()}"
         createOrder(key).andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(8000))
         val orderId = createdOrderId(key)
+        pay(orderId, 8000).andExpect(status().isCreated)
 
         listOf(OrderStatus.ACCEPTED, OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.PICKED_UP).forEach {
             changeStatus(orderId, it).andExpect(status().isOk).andExpect(jsonPath("$.status").value(it.name))
@@ -144,6 +148,9 @@ class OrderFlowIntegrationTest @Autowired constructor(
         val key = "authz-${System.nanoTime()}"
         createOrder(key).andExpect(status().isCreated)
         val orderId = createdOrderId(key)
+        pay(orderId, 8000, token = memberToken(otherMemberId)).andExpect(status().isForbidden)
+        cancel(orderId, token = memberToken(otherMemberId)).andExpect(status().isForbidden)
+        pay(orderId, 8000).andExpect(status().isCreated)
 
         mockMvc.perform(get("/orders/$orderId").header("Authorization", memberToken(otherMemberId)))
             .andExpect(status().isForbidden)
@@ -320,5 +327,184 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
         assertThat(orderRepository.findByIdempotencyKey(key)).isNull()
         assertThat(couponRepository.findById(coupon.id).get().usedAt).isNull()
+    }
+
+    private fun pay(orderId: Long, amount: Int, key: String = "pk-${System.nanoTime()}", token: String = memberToken()) =
+        mockMvc.perform(
+            post("/payments/confirm").header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                .content("""{"orderId": $orderId, "paymentKey": "$key", "amount": $amount}"""),
+        )
+
+    private fun storeQueue(query: String = "") =
+        mockMvc.perform(get("/orders/store/${store.id}$query").header("Authorization", storeToken())).andExpect(status().isOk)
+
+    @Test
+    fun `결제하지 않은 주문은 매장 큐에 없고 매장이 접수하거나 취소할 수 없으며, 결제하면 보인다`() {
+        val key = "unpaid-${System.nanoTime()}"
+        createOrder(key).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+
+        storeQueue().andExpect(jsonPath("$.length()").value(0))
+        storeQueue("?status=PAYMENT_PENDING").andExpect(jsonPath("$.length()").value(0))
+        mockMvc.perform(get("/orders/$orderId").header("Authorization", storeToken())).andExpect(status().isForbidden)
+        listOf(OrderStatus.PENDING, OrderStatus.ACCEPTED, OrderStatus.CANCELLED).forEach {
+            changeStatus(orderId, it).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_NOT_PAID"))
+        }
+
+        pay(orderId, 8000).andExpect(status().isCreated)
+
+        storeQueue().andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].status").value("PENDING"))
+        changeStatus(orderId, OrderStatus.ACCEPTED).andExpect(status().isOk)
+    }
+
+    private fun cancel(orderId: Long, token: String = memberToken()) =
+        mockMvc.perform(post("/orders/$orderId/cancel").header("Authorization", token))
+
+    private fun newCoupon(discount: Int = 1000) = couponRepository.save(
+        Coupon(memberId = memberId, name = "할인", discountAmount = discount, expiresAt = LocalDateTime.now().plusDays(1)),
+    )
+
+    private fun isCouponUsed(coupon: Coupon) = couponRepository.findById(coupon.id).get().isUsed
+
+    @Test
+    fun `결제 기한은 만든 때부터 10분이고, 그 전에는 만료되지 않고 지나면 쿠폰을 돌려준다`() {
+        val coupon = newCoupon()
+        val key = "expiry-${System.nanoTime()}"
+        createOrder(key, couponId = coupon.id).andExpect(status().isCreated)
+        val order = orderRepository.findByIdempotencyKey(key)!!
+        val expiresAt = order.paymentExpiresAt!!
+        assertThat(expiresAt).isBetween(order.createdAt.plusMinutes(9), order.createdAt.plusMinutes(11))
+
+        expiryScheduler.expireOverdue(now = expiresAt.minusSeconds(1))
+        assertThat(orderRepository.findById(order.id).get().status).isEqualTo(OrderStatus.PAYMENT_PENDING)
+        assertThat(isCouponUsed(coupon)).isTrue()
+
+        expiryScheduler.expireOverdue(now = expiresAt)
+        assertThat(orderRepository.findById(order.id).get().status).isEqualTo(OrderStatus.EXPIRED)
+        assertThat(isCouponUsed(coupon)).isFalse()
+        storeQueue().andExpect(jsonPath("$.length()").value(0))
+    }
+
+    @Test
+    fun `만료된 주문을 결제하면 409 ORDER_EXPIRED이고, 같은 키 재시도는 만료된 주문을, 새 키는 새 주문을 준다`() {
+        val coupon = newCoupon()
+        val key = "expired-pay-${System.nanoTime()}"
+        createOrder(key, couponId = coupon.id).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+        expiryScheduler.expireOverdue(now = LocalDateTime.now().plusMinutes(11))
+
+        createOrder(key, couponId = coupon.id).andExpect(status().isCreated).andExpect(jsonPath("$.orderId").value("$orderId"))
+        pay(orderId, 7000).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_EXPIRED"))
+        assertThat(paymentRepository.findByOrderId(orderId)).isNull()
+
+        createOrder("$key-2", couponId = coupon.id).andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(7000))
+    }
+
+    @Test
+    fun `결제된 주문은 기한이 지나도 만료되지 않고, 결제를 다시 보내도 처음 결제를 돌려준다`() {
+        val key = "paid-${System.nanoTime()}"
+        createOrder(key).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+        pay(orderId, 8000).andExpect(status().isCreated)
+
+        expiryScheduler.expireOverdue(now = LocalDateTime.now().plusDays(1))
+        createOrder(key).andExpect(status().isCreated).andExpect(jsonPath("$.orderId").value("$orderId"))
+        pay(orderId, 8000).andExpect(status().isCreated)
+
+        assertThat(orderRepository.findById(orderId).get().status).isEqualTo(OrderStatus.PENDING)
+        assertThat(paymentRepository.findAll().count { it.order.id == orderId }).isEqualTo(1)
+    }
+
+    @Test
+    fun `금액이 틀린 결제는 거절하고 주문은 결제 대기로 남아 다시 결제할 수 있다`() {
+        val key = "mismatch-${System.nanoTime()}"
+        createOrder(key).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+
+        pay(orderId, 0).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("PAYMENT_AMOUNT_MISMATCH"))
+        assertThat(orderRepository.findById(orderId).get().status).isEqualTo(OrderStatus.PAYMENT_PENDING)
+        pay(orderId, 8000).andExpect(status().isCreated)
+    }
+
+    @Test
+    fun `0원 주문은 결제 없이 바로 매장에 보이고 만료되지 않으며, 결제 요청이 와도 결제 기록을 만들지 않는다`() {
+        val key = "free-${System.nanoTime()}"
+        createOrder(key, couponId = newCoupon(discount = 10_000).id)
+            .andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(0))
+        val orderId = createdOrderId(key)
+
+        storeQueue().andExpect(jsonPath("$[0].status").value("PENDING"))
+        expiryScheduler.expireOverdue(now = LocalDateTime.now().plusDays(1))
+        assertThat(orderRepository.findById(orderId).get().status).isEqualTo(OrderStatus.PENDING)
+
+        repeat(2) { pay(orderId, 0).andExpect(status().isCreated).andExpect(jsonPath("$.orderId").value("$orderId")) }
+        assertThat(paymentRepository.findByOrderId(orderId)).isNull()
+    }
+
+    @Test
+    fun `새 키로 다시 주문할 때 쿠폰을 결제 대기 주문이 쓰고 있으면 그 주문을 알려 주고, 취소하면 다시 쓸 수 있다`() {
+        val coupon = newCoupon()
+        val key = "held-${System.nanoTime()}"
+        createOrder(key, couponId = coupon.id).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+
+        createOrder("$key-2", couponId = coupon.id).andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("REWARD_HELD_BY_UNPAID_ORDER"))
+            .andExpect(jsonPath("$.details.orderId[0]").value("$orderId"))
+
+        repeat(2) { cancel(orderId).andExpect(status().isOk).andExpect(jsonPath("$.status").value("CANCELLED")) }
+        assertThat(isCouponUsed(coupon)).isFalse()
+        storeQueue().andExpect(jsonPath("$.length()").value(0))
+        pay(orderId, 7000).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_CANCELLED"))
+
+        createOrder("$key-2", couponId = coupon.id).andExpect(status().isCreated)
+        // 새 주문이 쿠폰을 쓴 뒤 옛 주문을 다시 취소해도 쿠폰이 풀리지 않는다
+        cancel(orderId).andExpect(status().isOk)
+        assertThat(isCouponUsed(coupon)).isTrue()
+    }
+
+    @Test
+    fun `스탬프를 결제 대기 주문이 쓰고 있어도 그 주문을 알려 준다`() {
+        val member = memberRepository.save(
+            Member(nickname = "스탬프", phoneNumber = "010${System.nanoTime() % 100_000_000}", stampCount = 10),
+        )
+        val token = memberToken(member.id!!)
+        val body = orderBody().replace("\"useStamp\": false", "\"useStamp\": true")
+        fun create(key: String) = mockMvc.perform(
+            post("/orders").header("Authorization", token).header("X-Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body),
+        )
+        val key = "stamp-held-${System.nanoTime()}"
+        create(key).andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(3500))
+
+        create("$key-2").andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("REWARD_HELD_BY_UNPAID_ORDER"))
+            .andExpect(jsonPath("$.details.orderId[0]").value("${createdOrderId(key)}"))
+    }
+
+    @Test
+    fun `결제된 주문은 고객이 취소할 수 없고 매장 토큰은 고객 취소 API를 쓸 수 없다`() {
+        val key = "cancel-paid-${System.nanoTime()}"
+        createOrder(key).andExpect(status().isCreated)
+        val orderId = createdOrderId(key)
+        cancel(orderId, token = storeToken()).andExpect(status().isForbidden)
+        pay(orderId, 8000).andExpect(status().isCreated)
+
+        cancel(orderId).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_ALREADY_PLACED"))
+        assertThat(orderRepository.findById(orderId).get().status).isEqualTo(OrderStatus.PENDING)
+    }
+
+    @Test
+    fun `결제 기록이 없는 옛 PENDING 주문은 만료되지 않고 매장에 그대로 보이며 결제와 매장 취소도 된다`() {
+        val legacy = orderRepository.save(
+            Order(store = store, memberId = memberId, totalPrice = 8000, idempotencyKey = "legacy-${System.nanoTime()}"),
+        )
+
+        expiryScheduler.expireOverdue(now = LocalDateTime.now().plusYears(1))
+
+        storeQueue().andExpect(jsonPath("$[0].status").value("PENDING"))
+        pay(legacy.id, 8000).andExpect(status().isCreated)
+        assertThat(orderRepository.findById(legacy.id).get().status).isEqualTo(OrderStatus.PENDING)
+        changeStatus(legacy.id, OrderStatus.CANCELLED).andExpect(status().isOk)
     }
 }
