@@ -27,3 +27,9 @@ export const POLLING_INTERVAL_MS = 3000;
 
 /** 스탬프 10개 적립 완료 시 적용되는 할인 금액(원) (Mock 규약) */
 export const STAMP_REWARD_DISCOUNT = 4500;
+
+/** 한 항목(같은 메뉴와 옵션)의 최대 수량. 백엔드 OrderDto.kt의 MAX_ITEM_QUANTITY와 맞춘다 */
+export const MAX_ITEM_QUANTITY = 99;
+
+/** 한 주문에 담을 수 있는 최대 항목 수. 백엔드 OrderDto.kt의 MAX_ORDER_ITEMS와 맞춘다 */
+export const MAX_ORDER_ITEMS = 50;

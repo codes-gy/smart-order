@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useCartStore } from "@/stores/cartStore";
+import { useCartStore, type CartLimit } from "@/stores/cartStore";
 import type { CartLineItem, CartOptionSummary, PackagingType } from "@/types/cart.types";
 import type { MenuItem, SelectedOption } from "@/types/menu.types";
 
@@ -44,8 +44,8 @@ export interface UseCartResult {
   useStamp: boolean;
   storeId: string | null;
   storeName: string | null;
-  /** 장바구니에 담기 전 다른 매장 내역이 있었는지 여부 (담기 직전 값을 반환) */
-  addMenuSelection: (input: AddMenuSelectionInput) => { switchedStore: boolean };
+  /** switchedStore: 담기 전 다른 매장 내역이 있었는지, limit: 걸린 상한("items"면 담지 않았다) */
+  addMenuSelection: (input: AddMenuSelectionInput) => { switchedStore: boolean; limit: CartLimit | null };
   removeItem: (lineId: string) => void;
   setQuantity: (lineId: string, quantity: number) => void;
   setPackagingType: (packagingType: PackagingType) => void;
@@ -81,9 +81,9 @@ export function useCart(): UseCartResult {
     selections,
     quantity,
     unitPrice,
-  }: AddMenuSelectionInput): { switchedStore: boolean } => {
+  }: AddMenuSelectionInput): { switchedStore: boolean; limit: CartLimit | null } => {
     const switchedStore = items.length > 0 && items[0].storeId !== storeId;
-    addItem({
+    const limit = addItem({
       lineId: buildLineId(item.id, selections),
       storeId,
       storeName,
@@ -94,7 +94,7 @@ export function useCart(): UseCartResult {
       selections,
       optionSummary: buildOptionSummary(item, selections),
     });
-    return { switchedStore };
+    return { switchedStore, limit };
   };
 
   return {

@@ -14,6 +14,7 @@ import { useMenuSearch } from "@/hooks/useMenuSearch";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useToast } from "@/hooks/useToast";
 import { useCart } from "@/hooks/useCart";
+import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "@/utils/constants";
 import type { MenuItem } from "@/types/menu.types";
 
 export interface MenuRouterProps {
@@ -40,7 +41,7 @@ export function MenuRouter({ storeId, storeName }: MenuRouterProps) {
   const filteredItems = useMenuSearch(menuQuery.data?.items ?? [], activeCategoryId, debouncedSearch);
 
   const handleConfirm = (payload: MenuOptionSheetConfirmPayload) => {
-    const { switchedStore } = cart.addMenuSelection({
+    const { switchedStore, limit } = cart.addMenuSelection({
       storeId,
       storeName,
       item: payload.item,
@@ -48,6 +49,21 @@ export function MenuRouter({ storeId, storeName }: MenuRouterProps) {
       quantity: payload.quantity,
       unitPrice: payload.unitPrice,
     });
+
+    if (limit) {
+      show({
+        title:
+          limit === "items"
+            ? `장바구니에는 ${MAX_ORDER_ITEMS}개 항목까지 담을 수 있어요`
+            : `한 메뉴는 ${MAX_ITEM_QUANTITY}개까지 담을 수 있어요`,
+        description:
+          limit === "items"
+            ? "담지 못했어요. 주문을 나눠 주세요."
+            : `장바구니의 ${payload.item.name} 수량을 ${MAX_ITEM_QUANTITY}개로 맞췄어요.`,
+        variant: "warning",
+      });
+      return;
+    }
 
     show({
       title: switchedStore ? "다른 매장으로 장바구니를 새로 시작했어요" : "장바구니에 담았어요",
