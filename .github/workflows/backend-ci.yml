@@ -91,6 +91,7 @@ jobs:
           --tests '*RewardConcurrencyTest'
           --tests '*OrderStatusConcurrencyTest'
           --tests '*UnpaidOrderConcurrencyTest'
+          --tests '*DailySettlementTest'
           --tests '*RefundOnCancelTest'
           --tests '*StoreDistanceSearchTest'
           --tests '*OrderFlowIntegrationTest'

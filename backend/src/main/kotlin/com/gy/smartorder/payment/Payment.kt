@@ -45,6 +45,8 @@ enum class PaymentStatus {
         Index(name = "idx_payment_order_id", columnList = "order_id", unique = true),
         Index(name = "idx_payment_payment_key", columnList = "payment_key", unique = true),
         Index(name = "idx_payment_refund_due", columnList = "status, next_refund_attempt_at"),
+        Index(name = "idx_payment_approved_at", columnList = "approved_at"),
+        Index(name = "idx_payment_refunded_at", columnList = "refunded_at"),
     ]
 )
 @EntityListeners(AuditingEntityListener::class)
