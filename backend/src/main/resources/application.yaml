@@ -14,6 +14,12 @@ spring:
         default_batch_fetch_size: 100 # IN절 한 번에 가져오는 개수
         jdbc:
           time_zone: Asia/Seoul
+  # 배치는 서버가 뜰 때 돌지 않고 SettlementScheduler가 부른다. 배치 기록 표는 prod에서 Flyway(V6)가 만든다.
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
   data:
     redis:
       host: ${REDIS_HOST}
@@ -40,6 +46,13 @@ payment:
     initial-backoff: ${REFUND_INITIAL_BACKOFF:1m}
     lease: 5m
     retry-interval-ms: ${REFUND_RETRY_INTERVAL_MS:60000}
+
+# 매장별 일 정산과 PG 거래 대사(docs/adr/0018). 시작일이 비어 있으면 돌지 않는다. 시작일 전의 승인은 정산하지 않는다.
+settlement:
+  start-date: ${SETTLEMENT_START_DATE:}
+  fee-basis-points: ${SETTLEMENT_FEE_BASIS_POINTS:300} # 수수료 3%(1만분의 300). 실제 계약 값이 아니라 임의로 정한 기본값
+  chunk-size: 500 # PG에서 한 번에 읽고 한 트랜잭션에 반영하는 거래 수
+  stale-after: 30m # 이 시간 동안 진행 기록이 없는 배치는 서버가 죽은 것으로 보고 이어받는다
 
 observability:
   metrics-token: ${METRICS_TOKEN:}
@@ -103,6 +116,9 @@ spring:
     properties:
       hibernate:
         highlight_sql: true
+  batch:
+    jdbc:
+      initialize-schema: always # 로컬은 Flyway를 쓰지 않아 배치 기록 표를 여기서 만든다
   h2:
     console:
       path: /h2-console

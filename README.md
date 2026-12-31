@@ -38,6 +38,7 @@
 | 휴대폰에서 로그아웃하면 태블릿까지 모든 기기가 끊겼어요 | 리프레시 토큰 jti를 기기 세션으로 Redis에 등록, 기기별 로그아웃은 그 세션만 삭제, `logout-all`은 기존 시각 블랙리스트 ([ADR 0010](docs/adr/0010-device-sessions-by-refresh-token-jti.md)) | 한 기기 로그아웃 뒤 그 기기 401·다른 기기 200, 요청당 Redis 왕복 1회 유지(MGET) |
 | 매장 비밀번호를 바꿔도 이미 받은 매장 토큰이 1시간 동안 통했어요(바꾸는 API도 없었어요) | 매장 로그아웃·비밀번호 변경 시각 이전 매장 토큰 거부 ([ADR 0011](docs/adr/0011-revoke-store-admin-tokens-on-logout-and-password-change.md)) | 변경 뒤 기존 토큰 200 → 401, 옛 비밀번호 로그인 401 |
 | 주문을 취소해도 결제는 그대로였어요 | 커밋 뒤 PG 어댑터 인터페이스로 환불, 실패는 결제 행 상태 + 지수 백오프 재시도(가짜 PG만, 실제 PG 미연동) ([ADR 0012](docs/adr/0012-refund-on-cancel-through-gateway-port-with-retry.md)) | 취소 → `REFUNDED`, 실패 → `REFUND_FAILED` → 재시도 성공, 같은 멱등성 키 |
+| 매장에 줄 금액을 계산하지 않았고, 우리 결제 기록이 PG 기록과 같은지 볼 곳이 없었어요 | 매일 PG 거래와 맞는 결제만 매장별로 정산하고, 어긋난 거래는 이유를 남겨 다음 날 다시 맞춰요(Spring Batch, 정산일 행 잠금, 가짜 PG만) ([ADR 0018](docs/adr/0018-daily-settlement-and-pg-reconciliation.md)) | 서버 6대 동시 실행에도 거래마다 한 번 반영. 거래 10만 건 130.3초에서 9.6초(로컬, 각 1회) ([기록](docs/troubleshooting/settlement-batch-restart-and-insert.md)) |
 | 거리순 매장 목록이 매 요청 매장 전체를 훑어 정렬했어요 | 위경도 사각형(기존 인덱스)으로 후보를 줄이고 반경을 넓혀 가며 검색 ([ADR 0013](docs/adr/0013-store-distance-search-with-lat-lng-bounding-box.md)) | 매장 1만 개 DB 실행 시간: 첫 페이지 4.3~4.6ms → 0.40~0.42ms, 5페이지 8.1~15.5ms → 0.82~0.85ms ([기록](docs/troubleshooting/store-distance-full-scan.md)) |
 | prod Flyway 마이그레이션이 한 번도 돌지 않았어요(Boot 4 자동 구성 모듈 누락) | `spring-boot-starter-flyway` + 빈 DB에서 마이그레이션·`validate` 검사 테스트 | 빈 DB `missing table` → 통과 ([기록](docs/troubleshooting/flyway-not-running-on-boot4.md)) |
 | 지표가 없고, 500 오류가 로그에 남지 않았어요 | Prometheus 지표(지표 토큰 보호)·서비스 지표·요청 ID·ECS JSON 로그 ([ADR 0014](docs/adr/0014-prometheus-metrics-behind-token-and-structured-logs.md)) | 토큰 없이 401, 토큰으로 `smartorder_*` 지표 확인. 로그 JSON에 `requestId` |
@@ -81,6 +82,7 @@
 - SMS 인증: 코드당 5회 시도, 번호·IP별 발송/검증 한도(Redis). 실제 SMS 벤더는 미연동(로그 mock)
 - 웰컴 쿠폰, 픽업 완료 시 스탬프 적립(10개 = 4,500원 할인), 주문 취소 시 쿠폰·스탬프 복원. 사용·적립은 조건부 UPDATE라 동시 요청에도 한 번만 쓰여요
 - 결제 승인 기록(멱등) — 실제 PG 승인 API 호출과 환불은 미연동
+- 매장별 일 정산과 PG 거래 대사: 새벽 4시부터 어제까지 밀린 날을 차례로 마감. 매장은 `GET /settlements/store/{storeId}?from=&to=`, 플랫폼 관리자는 `GET /admin/reconciliation-issues`. `SETTLEMENT_START_DATE`를 넣어야 돌아요
 
 ---
 
@@ -91,6 +93,7 @@
 | **Language & Framework** | Kotlin 2.3.21, Spring Boot 4.1.0 (Java 25 toolchain), Spring Data JPA | null 안전성과 간결한 DTO(data class). JPA로 도메인 엔티티 중심 설계 |
 | **Security** | Spring Security, JWT(jjwt 0.12.6) | 세션 없는(STATELESS) API, 회원/매장 두 종류 principal을 role 클레임으로 구분 |
 | **Database** | PostgreSQL + Flyway(prod), H2(local/test, `MODE=PostgreSQL`) | 운영은 마이그레이션으로 스키마 관리, 테스트는 외부 DB 없이 실행 |
+| **Batch** | Spring Batch 6 (`spring-boot-starter-batch-jdbc`) | 일 정산의 실행 이력과 멈춘 곳을 DB에 남겨 이어서 돌려요([ADR 0018](docs/adr/0018-daily-settlement-and-pg-reconciliation.md)) |
 | **Cache** | Redis (`StringRedisTemplate`) | SMS 인증번호(3분 TTL), 로그아웃·탈퇴 시점과 기기 세션(회원 토큰 무효화), 매장 토큰 무효화 시점, SMS 요청 한도 카운터. 여러 인스턴스가 상태를 공유해야 하는 값만 둬요 |
 | **Observability** | Spring Boot Actuator + Micrometer Prometheus, Boot 구조화 로그(ECS) | 지표는 지표 전용 토큰으로 보호, 로그에 요청 ID([ADR 0014](docs/adr/0014-prometheus-metrics-behind-token-and-structured-logs.md)) |
 | **Realtime** | SSE (`SseEmitter`) + Redis Pub/Sub | 서버→클라이언트 단방향 상태 알림이라 WebSocket보다 단순. 구독은 서버 메모리, 서버 간 전달은 이미 쓰는 Redis로 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) |
@@ -181,7 +184,7 @@ cd backend
 # 동시성·통합 테스트를 PostgreSQL로
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/smartorder SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver \
 SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD=changeme \
-./gradlew test --tests "*RewardConcurrencyTest" --tests "*UnpaidOrderConcurrencyTest" --tests "*OrderFlowIntegrationTest" --tests "*OrderEventAfterCommitTest"
+./gradlew test --tests "*RewardConcurrencyTest" --tests "*UnpaidOrderConcurrencyTest" --tests "*DailySettlementTest" --tests "*OrderFlowIntegrationTest" --tests "*OrderEventAfterCommitTest"
 
 # 서버 두 대 + Redis SSE 전달, 토큰 무효화·기기별 로그아웃·매장 토큰 (Redis 필요, 없으면 자동으로 건너뜀)
 SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTest" --tests "*TokenRevocationIntegrationTest" --tests "*SessionLogoutIntegrationTest"
@@ -190,6 +193,7 @@ SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTe
 SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest" --tests "*OrderMigrationTest"
 ```
 
+- 2026-12-31 로컬 결과(일 정산): Redis와 Flyway DB 환경변수를 주고 전체 **343건, 실패 0, 건너뜀 0**(H2). `DailySettlementTest`를 포함한 동시성, 통합 테스트 96건은 PostgreSQL 16에서 서버 시간대를 UTC로 바꿔도 통과.
 - 2026-12-27 로컬 결과(결제 전 주문): Redis와 Flyway DB 환경변수를 주고 전체 **299건, 실패 0, 건너뜀 0**(H2). `UnpaidOrderConcurrencyTest`를 포함한 동시성, 통합 테스트는 PostgreSQL 16에서도 통과. 프론트 단위 40건 통과, lint와 build 성공, 계약 테스트 1건 통과.
 - 2026-12-27 로컬 결과(수량 상한): Redis와 Flyway DB 환경변수를 주고 전체 **267건, 실패 0, 건너뜀 0**(H2, 마이그레이션 검사는 PostgreSQL 16). 프론트 단위 35건 통과, lint와 build 성공.
 - 2026-12-26 로컬 결과(멱등성 지문): Redis와 Flyway DB 환경변수를 주고 전체 **262건, 실패 0, 건너뜀 0**(H2). `OrderFlowIntegrationTest`, `OrderStatusConcurrencyTest`, `RewardConcurrencyTest`는 PostgreSQL 16에서도 통과. 프론트 단위 29건 통과, lint와 build 성공.
@@ -222,6 +226,7 @@ E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' n
 - **principal 혼동의 근본 원인**: 회원·매장 토큰이 같은 Long principal을 써요. 지금은 경로별 역할 규칙으로 막았고, `MemberPrincipal`/`StorePrincipal` 타입 분리가 다음 단계예요.
 - **SMS**: 실제 발송 벤더 미연동(로그 mock). 프록시 뒤 배포 시 클라이언트 IP 설정(`server.forward-headers-strategy`) 필요.
 - **결제**([ADR 0012](docs/adr/0012-refund-on-cancel-through-gateway-port-with-retry.md)): 실제 PG 승인·환불 API는 미연동이에요. 취소 환불은 가짜 어댑터(`FakePaymentGateway`)로만 동작하고, 재시도가 멈춘 건(`REFUND_FAILED`, 다음 시각 없음)은 로그·지표로만 보여요. 부분 환불 없음.
+- **정산**([ADR 0018](docs/adr/0018-daily-settlement-and-pg-reconciliation.md)): 가짜 PG 내역은 우리 결제 기록으로 만들어 원래 늘 맞아요. 송금, 음수 지급액 이월, 부분 환불, 어긋난 거래를 사람이 닫는 기능, 매장 화면은 없어요. 수수료 3%는 임의로 정한 값이에요.
 - **결제 전 주문**([ADR 0017](docs/adr/0017-unpaid-order-state-and-expiry.md)): 이 상태가 생기기 전의 미결제 `PENDING` 주문은 자동으로 정리하지 않아 매장 큐에 남아요. 만료는 기한보다 최대 한 주기(기본 30초)쯤 늦을 수 있어요.
 - **SSE**: Redis Pub/Sub은 메시지를 저장하지 않아, 구독 서버가 잠깐 끊긴 사이 이벤트는 REST 폴링 폴백으로만 메워져요. 동시 구독 수 한계는 미측정이에요. SSE 연결이 끊길 때 Spring Security 비동기 디스패치 `AccessDeniedException`이 ERROR 로그로 찍혀요(응답 영향 없음, 미수정).
 - **waitingOrderCount**: 매장 목록 응답에서 항상 0이에요(집계 미구현).

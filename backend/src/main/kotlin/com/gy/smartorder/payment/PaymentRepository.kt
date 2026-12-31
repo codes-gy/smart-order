@@ -1,5 +1,6 @@
 package com.gy.smartorder.payment
 
+import org.springframework.data.domain.Limit
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
@@ -42,4 +43,32 @@ interface PaymentRepository : JpaRepository<Payment, Long> {
         @Param("now") now: LocalDateTime,
         pageable: Pageable,
     ): List<Long>
+
+    /** 정산에서 PG 거래와 맞춰 볼 우리 결제. */
+    @Query("$SETTLEMENT_PAYMENT where p.paymentKey in :paymentKeys")
+    fun findForSettlement(@Param("paymentKeys") paymentKeys: Collection<String>): List<SettlementPayment>
+
+    /** 기간 안에 승인했는데 정산에 들어가지도, 어긋난 거래로 남지도 않은 결제. 곧 PG 내역에 없던 것이다. */
+    @Query(
+        "$SETTLEMENT_PAYMENT where p.approvedAt >= :from and p.approvedAt < :to " +
+            "and not exists (select 1 from SettlementItem i where i.paymentId = p.id and i.type = 'SALE') " +
+            "and not exists (select 1 from ReconciliationIssue r where r.paymentKey = p.paymentKey and r.type = 'SALE') order by p.id",
+    )
+    fun findUnmatchedSales(@Param("from") from: LocalDateTime, @Param("to") to: LocalDateTime, limit: Limit): List<SettlementPayment>
+
+    /** 위와 같되 환불. */
+    @Query(
+        "$SETTLEMENT_PAYMENT where p.refundedAt >= :from and p.refundedAt < :to " +
+            "and not exists (select 1 from SettlementItem i where i.paymentId = p.id and i.type = 'REFUND') " +
+            "and not exists (select 1 from ReconciliationIssue r where r.paymentKey = p.paymentKey and r.type = 'REFUND') order by p.id",
+    )
+    fun findUnmatchedRefunds(@Param("from") from: LocalDateTime, @Param("to") to: LocalDateTime, limit: Limit): List<SettlementPayment>
+
+    fun findByApprovedAtGreaterThanEqualAndApprovedAtLessThan(from: LocalDateTime, to: LocalDateTime): List<Payment>
+    fun findByRefundedAtGreaterThanEqualAndRefundedAtLessThan(from: LocalDateTime, to: LocalDateTime): List<Payment>
 }
+
+data class SettlementPayment(val id: Long, val paymentKey: String, val amount: Int, val status: PaymentStatus, val storeId: Long)
+
+private const val SETTLEMENT_PAYMENT =
+    "select new com.gy.smartorder.payment.SettlementPayment(p.id, p.paymentKey, p.amount, p.status, p.order.store.id) from Payment p"

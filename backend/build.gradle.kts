@@ -27,6 +27,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-validation")
+    // 일 정산 배치(docs/adr/0018). 기본 스타터(-batch)는 실행 기록을 메모리에만 둬 재시작 지점을 잃으므로 -batch-jdbc를 쓴다.
+    implementation("org.springframework.boot:spring-boot-starter-batch-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-restclient") // RestClient.Builder 자동 구성 (KakaoTokenVerifier 등에서 사용)
 

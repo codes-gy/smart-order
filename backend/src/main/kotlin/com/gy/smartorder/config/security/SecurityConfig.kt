@@ -100,6 +100,8 @@ class SecurityConfig(
                 // principal(storeId)과 대조해 다른 매장 주문에는 접근 못하게 한다 (2026-09 보안 점검).
                 authorize(HttpMethod.PATCH, "/orders/*/status", hasRole("STORE_ADMIN"))
                 authorize(HttpMethod.GET, "/orders/store/**", hasRole("STORE_ADMIN"))
+                // 매출이 담긴 정산은 그 매장만 본다(매장 대조는 컨트롤러). 맞지 않는 거래는 위의 /admin/** 규칙을 따른다.
+                authorize("/settlements/**", hasRole("STORE_ADMIN"))
 
                 // principal을 memberId로 쓰는 회원 전용 API는 회원 토큰(USER/ADMIN)만 허용.
                 // STORE_ADMIN 토큰의 subject는 storeId라, 막지 않으면 같은 번호의 회원으로 동작해 버린다.
