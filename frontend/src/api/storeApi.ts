@@ -17,10 +17,10 @@ export const storeApi = {
   detail: (storeId: string): Promise<StoreDetail> =>
     apiRequest<StoreDetail>(`/stores/${storeId}`, { skipAuth: true }),
 
-  /** 별도 API 없이 내 주문 내역(GET /orders/me)에서 매장별 최근 주문을 뽑는다. 로그인 전이면 빈 목록 */
+  /** 별도 API 없이 내 최근 주문 50건(GET /orders/me)에서 매장별 최근 주문을 뽑는다. 로그인 전이면 빈 목록 */
   quickReorders: async (): Promise<QuickReorderItem[]> => {
     if (!useAuthStore.getState().isAuthenticated) return [];
-    return toQuickReorders(await orderApi.history());
+    return toQuickReorders((await orderApi.history({ limit: 50 })).result);
   },
 
   /** 매장 관리자 "주문 받기/일시정지" 스위치 — STORE_ADMIN 토큰 */

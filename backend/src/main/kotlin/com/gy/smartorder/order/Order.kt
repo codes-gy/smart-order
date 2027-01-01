@@ -64,6 +64,7 @@ enum class PackagingType {
     indexes = [
         Index(name = "idx_orders_store_status", columnList = "store_id, status"),
         Index(name = "idx_orders_created_at", columnList = "created_at"),
+        Index(name = "idx_orders_member_id", columnList = "member_id, id"),
     ]
 )
 @EntityListeners(AuditingEntityListener::class)

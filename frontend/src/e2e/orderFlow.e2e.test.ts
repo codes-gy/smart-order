@@ -80,7 +80,7 @@ describe.skipIf(!enabled)("프론트 api 모듈 ↔ 실제 백엔드: 주문부�
     // 결제 전에는 매장 큐에 없고, 새로고침 뒤처럼 새 키로 같은 쿠폰을 쓰면 결제 대기 주문을 알려 준다
     expect((await orderTrackingApi.fetchStatus(created.orderId)).status).toBe("PAYMENT_PENDING");
     useAuthStore.getState().setStoreSession(await authApi.storeLogin({ storeCode: s.storeCode, password: s.password }));
-    expect((await orderApi.storeQueue(storeId)).map((order) => order.orderId)).not.toContain(created.orderId);
+    expect((await orderApi.storeQueue(storeId)).result.map((order) => order.orderId)).not.toContain(created.orderId);
     await expect(orderApi.create({ ...request, idempotencyKey: crypto.randomUUID() })).rejects.toMatchObject({
       code: "REWARD_HELD_BY_UNPAID_ORDER",
       details: { orderId: [created.orderId] },
@@ -103,7 +103,7 @@ describe.skipIf(!enabled)("프론트 api 모듈 ↔ 실제 백엔드: 주문부�
     expect(events[0].status).toBe("PENDING");
 
     // 6) 매장 관리자 주문 큐에서 다음 단계로 네 번
-    const queue = await orderApi.storeQueue(storeId);
+    const queue = (await orderApi.storeQueue(storeId)).result;
     expect(queue.map((order) => order.orderId)).toContain(created.orderId);
     let status: OrderStatus = "PENDING";
     for (const next of ["ACCEPTED", "PREPARING", "READY", "PICKED_UP"] as OrderStatus[]) {
@@ -116,7 +116,7 @@ describe.skipIf(!enabled)("프론트 api 모듈 ↔ 실제 백엔드: 주문부�
 
     // 7) REST 폴링 폴백, 내 주문 내역, 빠른 재주문, 스탬프 적립
     expect((await orderTrackingApi.fetchStatus(created.orderId)).status).toBe("PICKED_UP");
-    expect((await orderApi.history())[0]).toMatchObject({ orderId: created.orderId, status: "PICKED_UP" });
+    expect((await orderApi.history()).result[0]).toMatchObject({ orderId: created.orderId, status: "PICKED_UP" });
     expect((await storeApi.quickReorders())[0]).toMatchObject({ storeId });
     expect((await authApi.rewards()).stampCount).toBe(1);
     expect(await authApi.coupons()).toHaveLength(0);

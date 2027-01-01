@@ -16,7 +16,6 @@ import { useStoreAdminOrders } from "@/hooks/useStoreAdminOrders";
 import { useStoreAdminMenu } from "@/hooks/useStoreAdminMenu";
 import { authApi } from "@/api/authApi";
 import { useAuthStore } from "@/stores/authStore";
-import type { OrderStatus } from "@/types/order.types";
 
 type DashboardTab = "orders" | "menu";
 
@@ -24,8 +23,6 @@ const TABS: StickyTabItem[] = [
   { id: "orders", label: "주문" },
   { id: "menu", label: "메뉴" },
 ];
-
-const ACTIVE_STATUSES: OrderStatus[] = ["PENDING", "ACCEPTED", "PREPARING", "READY"];
 
 /** 매장 관리자 대시보드(F-05) 페이지 조립: 실시간 주문 큐 처리 + 메뉴 품절 토글 */
 export function StoreAdminDashboardRouter() {
@@ -38,10 +35,6 @@ export function StoreAdminDashboardRouter() {
   const storeId = storeSession?.storeId ?? "";
   const orders = useStoreAdminOrders(storeId);
   const menu = useStoreAdminMenu(storeId);
-
-  const activeOrders = (orders.ordersQuery.data ?? []).filter((order) =>
-    ACTIVE_STATUSES.includes(order.status),
-  );
 
   const handleLogout = async () => {
     try {
@@ -79,29 +72,43 @@ export function StoreAdminDashboardRouter() {
 
       <main id="main-content" className="flex-1 space-y-3 p-4">
         {tab === "orders" ? (
-          orders.ordersQuery.isPending ? (
+          orders.isPending ? (
             <div className="space-y-3">
               <Skeleton className="h-28 w-full" />
               <Skeleton className="h-28 w-full" />
             </div>
-          ) : orders.ordersQuery.isError ? (
-            <ErrorAlert layout="page" onRetry={() => orders.ordersQuery.refetch()} />
-          ) : activeOrders.length === 0 ? (
+          ) : orders.isError ? (
+            <ErrorAlert layout="page" onRetry={orders.refetch} />
+          ) : orders.orders.length === 0 ? (
             <EmptyState
               icon={<IconReceipt className="h-10 w-10" />}
               title="진행 중인 주문이 없어요"
               description="새 주문이 들어오면 여기에 표시돼요."
             />
           ) : (
-            activeOrders.map((order) => (
-              <OrderQueueCard
-                key={order.orderId}
-                order={order}
-                onAdvance={orders.advanceOrder}
-                onCancel={orders.cancelOrder}
-                isBusy={orders.isMutating}
-              />
-            ))
+            <>
+              {orders.orders.map((order) => (
+                <OrderQueueCard
+                  key={order.orderId}
+                  order={order}
+                  onAdvance={orders.advanceOrder}
+                  onCancel={orders.cancelOrder}
+                  isBusy={orders.isMutating}
+                />
+              ))}
+              {orders.hasMore && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  fullWidth
+                  isLoading={orders.isLoadingMore}
+                  loadingText="불러오는 중"
+                  onClick={orders.loadMore}
+                >
+                  주문 더 보기
+                </Button>
+              )}
+            </>
           )
         ) : menu.menuQuery.isPending ? (
           <div className="space-y-2">

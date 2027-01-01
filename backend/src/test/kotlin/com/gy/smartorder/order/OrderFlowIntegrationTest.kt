@@ -131,8 +131,8 @@ class OrderFlowIntegrationTest @Autowired constructor(
             .andExpect(status().isOk).andExpect(jsonPath("$.status").value("PICKED_UP"))
         mockMvc.perform(get("/orders/me").header("Authorization", memberToken()))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$[0].orderId").value(orderId.toString()))
-            .andExpect(jsonPath("$[0].storeName").value("통합 테스트점"))
+            .andExpect(jsonPath("$.result[0].orderId").value(orderId.toString()))
+            .andExpect(jsonPath("$.result[0].storeName").value("통합 테스트점"))
         assertThat(memberRepository.findById(memberId).get().stampCount).isEqualTo(1)
     }
 
@@ -344,8 +344,8 @@ class OrderFlowIntegrationTest @Autowired constructor(
         createOrder(key).andExpect(status().isCreated)
         val orderId = createdOrderId(key)
 
-        storeQueue().andExpect(jsonPath("$.length()").value(0))
-        storeQueue("?status=PAYMENT_PENDING").andExpect(jsonPath("$.length()").value(0))
+        storeQueue().andExpect(jsonPath("$.result.length()").value(0))
+        storeQueue("?status=PAYMENT_PENDING").andExpect(jsonPath("$.result.length()").value(0))
         mockMvc.perform(get("/orders/$orderId").header("Authorization", storeToken())).andExpect(status().isForbidden)
         listOf(OrderStatus.PENDING, OrderStatus.ACCEPTED, OrderStatus.CANCELLED).forEach {
             changeStatus(orderId, it).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_NOT_PAID"))
@@ -353,7 +353,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
         pay(orderId, 8000).andExpect(status().isCreated)
 
-        storeQueue().andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].status").value("PENDING"))
+        storeQueue().andExpect(jsonPath("$.result.length()").value(1)).andExpect(jsonPath("$.result[0].status").value("PENDING"))
         changeStatus(orderId, OrderStatus.ACCEPTED).andExpect(status().isOk)
     }
 
@@ -382,7 +382,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
         expiryScheduler.expireOverdue(now = expiresAt)
         assertThat(orderRepository.findById(order.id).get().status).isEqualTo(OrderStatus.EXPIRED)
         assertThat(isCouponUsed(coupon)).isFalse()
-        storeQueue().andExpect(jsonPath("$.length()").value(0))
+        storeQueue().andExpect(jsonPath("$.result.length()").value(0))
     }
 
     @Test
@@ -433,7 +433,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
             .andExpect(status().isCreated).andExpect(jsonPath("$.totalAmount").value(0))
         val orderId = createdOrderId(key)
 
-        storeQueue().andExpect(jsonPath("$[0].status").value("PENDING"))
+        storeQueue().andExpect(jsonPath("$.result[0].status").value("PENDING"))
         expiryScheduler.expireOverdue(now = LocalDateTime.now().plusDays(1))
         assertThat(orderRepository.findById(orderId).get().status).isEqualTo(OrderStatus.PENDING)
 
@@ -454,7 +454,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
         repeat(2) { cancel(orderId).andExpect(status().isOk).andExpect(jsonPath("$.status").value("CANCELLED")) }
         assertThat(isCouponUsed(coupon)).isFalse()
-        storeQueue().andExpect(jsonPath("$.length()").value(0))
+        storeQueue().andExpect(jsonPath("$.result.length()").value(0))
         pay(orderId, 7000).andExpect(status().isConflict).andExpect(jsonPath("$.code").value("ORDER_CANCELLED"))
 
         createOrder("$key-2", couponId = coupon.id).andExpect(status().isCreated)
@@ -502,7 +502,7 @@ class OrderFlowIntegrationTest @Autowired constructor(
 
         expiryScheduler.expireOverdue(now = LocalDateTime.now().plusYears(1))
 
-        storeQueue().andExpect(jsonPath("$[0].status").value("PENDING"))
+        storeQueue().andExpect(jsonPath("$.result[0].status").value("PENDING"))
         pay(legacy.id, 8000).andExpect(status().isCreated)
         assertThat(orderRepository.findById(legacy.id).get().status).isEqualTo(OrderStatus.PENDING)
         changeStatus(legacy.id, OrderStatus.CANCELLED).andExpect(status().isOk)

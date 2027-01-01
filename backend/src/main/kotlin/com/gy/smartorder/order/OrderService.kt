@@ -16,6 +16,7 @@ import com.gy.smartorder.store.StoreRepository
 import com.gy.smartorder.coupon.CouponService
 import com.gy.smartorder.member.MemberService
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.data.domain.Limit
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -133,9 +134,21 @@ class OrderService(
         return OrderDto.OrderCreateResponse(orderId = existing.id.toString(), totalAmount = existing.totalPrice)
     }
 
-    /** 회원 본인의 주문 내역(최신순). 프론트 `OrderHistoryItem[]`과 같은 모양이다 (F-04). */
-    fun getMyOrders(memberId: Long): List<OrderDto.OrderSummaryResponse> =
-        orderRepository.findByMemberIdOrderByCreatedAtDesc(memberId).map { OrderDto.OrderSummaryResponse.from(it) }
+    /** 회원 본인의 주문 내역 한 쪽(최신순, F-04). [cursor]는 앞 쪽의 마지막 주문 번호다. */
+    fun getMyOrders(memberId: Long, cursor: Long?, limit: Int): OrderDto.OrderPageResponse =
+        readPage(limit) { orderRepository.findMemberPage(memberId, cursor ?: Long.MAX_VALUE, it) }
+
+    /** 다음 쪽이 있는지 알려고 한 건 더 읽는다. */
+    private fun readPage(limit: Int, read: (Limit) -> List<Order>): OrderDto.OrderPageResponse {
+        val pageSize = limit.coerceIn(1, MAX_ORDER_PAGE_SIZE)
+        val orders = read(Limit.of(pageSize + 1))
+        val page = orders.take(pageSize)
+        val hasNext = orders.size > pageSize
+        return OrderDto.OrderPageResponse(
+            result = page.map { OrderDto.OrderSummaryResponse.from(it) },
+            meta = OrderDto.PageMeta(nextCursor = if (hasNext) page.last().id.toString() else null, hasNext = hasNext),
+        )
+    }
 
     /**
      * @param principalId 요청자 식별자 — Member 토큰이면 memberId, STORE_ADMIN 토큰이면 storeId
@@ -148,15 +161,18 @@ class OrderService(
         return OrderDto.OrderResponse.from(order)
     }
 
-    /** 매장 관리자 주문 큐/내역 (F-05). status 미지정 시 전체 내역을 반환한다. 결제되지 않은 주문은 빠진다. */
-    fun getOrdersByStore(storeId: Long, status: OrderStatus?, principalStoreId: Long): List<OrderDto.OrderSummaryResponse> {
+    /** 매장 관리자 주문 목록 한 쪽(최신순, F-05). [statuses]가 비면 모든 상태다. 결제되지 않은 주문은 빠진다. */
+    fun getOrdersByStore(
+        storeId: Long,
+        statuses: Collection<OrderStatus>,
+        cursor: Long?,
+        limit: Int,
+        principalStoreId: Long,
+    ): OrderDto.OrderPageResponse {
         assertOwnStore(storeId, principalStoreId)
-        val orders = if (status != null) {
-            orderRepository.findByStoreIdAndStatusAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId, status)
-        } else {
-            orderRepository.findByStoreIdAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId)
+        return readPage(limit) {
+            orderRepository.findStorePage(storeId, statuses.ifEmpty { OrderStatus.entries }, cursor ?: Long.MAX_VALUE, it)
         }
-        return orders.map { OrderDto.OrderSummaryResponse.from(it) }
     }
 
     @Transactional
