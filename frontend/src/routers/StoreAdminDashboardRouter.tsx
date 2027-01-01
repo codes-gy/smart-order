@@ -5,13 +5,17 @@ import { useRouter } from "next/navigation";
 import { Header } from "@/components/ui/layout/Header";
 import { StickyTabs, type StickyTabItem } from "@/components/ui/StickyTabs";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { IconReceipt } from "@/components/ui/icons";
+import { ConnectionStatusBadge } from "@/components/order/ConnectionStatusBadge";
 import { OrderQueueCard } from "@/components/store-admin/OrderQueueCard";
 import { MenuSoldOutRow } from "@/components/store-admin/MenuSoldOutRow";
 import { StoreOpenSwitch } from "@/components/store-admin/StoreOpenSwitch";
+import { useNewOrderAlert } from "@/hooks/useNewOrderAlert";
+import { usePushNotificationPermission } from "@/hooks/usePushNotificationPermission";
 import { useStoreAdminOrders } from "@/hooks/useStoreAdminOrders";
 import { useStoreAdminMenu } from "@/hooks/useStoreAdminMenu";
 import { authApi } from "@/api/authApi";
@@ -35,6 +39,8 @@ export function StoreAdminDashboardRouter() {
   const storeId = storeSession?.storeId ?? "";
   const orders = useStoreAdminOrders(storeId);
   const menu = useStoreAdminMenu(storeId);
+  const push = usePushNotificationPermission();
+  useNewOrderAlert(orders.latestOrders, push.permission);
 
   const handleLogout = async () => {
     try {
@@ -61,6 +67,7 @@ export function StoreAdminDashboardRouter() {
 
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <StoreOpenSwitch storeId={storeId} />
+        <ConnectionStatusBadge status={orders.connectionStatus} />
       </div>
 
       <StickyTabs
@@ -71,6 +78,14 @@ export function StoreAdminDashboardRouter() {
       />
 
       <main id="main-content" className="flex-1 space-y-3 p-4">
+        {tab === "orders" && push.permission === "default" && (
+          <Card className="flex items-center justify-between gap-3">
+            <p className="text-sm text-foreground/70">다른 창을 보고 있어도 새 주문을 알려드려요</p>
+            <Button type="button" size="sm" className="shrink-0" onClick={push.requestPermission}>
+              알림 받기
+            </Button>
+          </Card>
+        )}
         {tab === "orders" ? (
           orders.isPending ? (
             <div className="space-y-3">

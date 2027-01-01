@@ -20,6 +20,9 @@ export const ORDER_STATUS_MESSAGE: Record<OrderStatus, string> = {
   CANCELLED: "주문이 취소됐어요",
 };
 
+/** 백엔드 OrderTrackingEvent.NOT_ACCEPTED_MESSAGE와 같은 문구 */
+export const NOT_ACCEPTED_MESSAGE = "매장이 주문을 확인하지 못해 자동으로 취소됐어요";
+
 /** 매장 관리자가 "다음 단계" 버튼을 눌렀을 때 갈 상태. 백엔드 OrderStatus 전이 표와 같다 */
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
   PENDING: "ACCEPTED",
@@ -77,7 +80,7 @@ export function toTrackingEvent(order: BackendOrder): OrderTrackingEvent {
     orderId: order.id,
     status: order.status,
     updatedAt: order.updatedAt,
-    message: ORDER_STATUS_MESSAGE[order.status],
+    message: order.cancelReason === "NOT_ACCEPTED" ? NOT_ACCEPTED_MESSAGE : ORDER_STATUS_MESSAGE[order.status],
   };
 }
 

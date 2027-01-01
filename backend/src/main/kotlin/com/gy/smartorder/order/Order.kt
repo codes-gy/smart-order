@@ -52,6 +52,13 @@ enum class OrderStatus {
     }
 }
 
+/** 주문이 취소된 이유. 이 열이 생기기 전에 취소된 주문은 null이다. */
+enum class CancelReason {
+    CUSTOMER,     // 고객이 결제 전에 취소
+    STORE,        // 매장이 거절하거나 취소
+    NOT_ACCEPTED, // 매장이 기한 안에 받지 않아 자동 취소
+}
+
 /** 포장 방식. 프론트 `cart.types.ts`의 PackagingType과 값을 맞춘다. */
 enum class PackagingType {
     TAKE_OUT,
@@ -122,6 +129,17 @@ class Order(
     @Column(name = "payment_expires_at")
     var paymentExpiresAt: LocalDateTime? = null,
 
+    /**
+     * 매장이 주문을 받아야 하는 기한(docs/adr/0019). 매장에 보이기 시작할 때 넣고, PENDING인 동안만 뜻이 있다.
+     * 이 열이 생기기 전 주문은 null이고 자동으로 취소되지 않는다.
+     */
+    @Column(name = "accept_expires_at")
+    var acceptExpiresAt: LocalDateTime? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cancel_reason", length = 20)
+    var cancelReason: CancelReason? = null,
+
     @OneToMany(mappedBy = "order", cascade = [CascadeType.ALL], orphanRemoval = true)
     var orderItems: MutableList<OrderItem> = mutableListOf(),
 
@@ -147,9 +165,16 @@ class Order(
         paymentExpiresAt = until
     }
 
-    fun markPaid() {
+    /** 매장에 접수를 맡긴다. [acceptUntil]까지 받지 않으면 자동으로 취소된다. */
+    fun placeToStore(acceptUntil: LocalDateTime) {
         status = OrderStatus.PENDING
         paymentExpiresAt = null
+        acceptExpiresAt = acceptUntil
+    }
+
+    fun cancel(reason: CancelReason) {
+        status = OrderStatus.CANCELLED
+        cancelReason = reason
     }
 
     fun updateStatus(status: OrderStatus) {

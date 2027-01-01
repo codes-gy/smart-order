@@ -96,6 +96,8 @@ jobs:
           --tests '*OrderFlowIntegrationTest'
           --tests '*OrderEventAfterCommitTest'
           --tests '*OrderListPagingTest'
+          --tests '*StoreOrderAlertTest'
+          --tests '*UnacceptedOrderConcurrencyTest'
 
       # 데이터소스 환경변수를 주지 않는다 — 이 테스트는 두 서버가 같은 JVM의 H2를 공유한다.
       - name: Two-instance SSE relay over Redis

@@ -7,11 +7,23 @@ import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionPhase
 import org.springframework.transaction.event.TransactionalEventListener
 
-/** 주문 상태가 바뀌었다는 도메인 이벤트. `OrderService.updateOrderStatus()`가 트랜잭션 안에서 발행한다. */
+/**
+ * 주문 상태가 바뀌었다는 도메인 이벤트. 상태를 바꾼 트랜잭션 안에서 발행한다.
+ * [storeId]는 매장에도 알릴 때만 있다. 결제되지 않은 주문은 매장에 보이지 않으므로 null이다.
+ */
 data class OrderStatusChangedEvent(
     val orderId: Long,
     val event: OrderDto.OrderTrackingEvent,
-)
+    val storeId: Long?,
+) {
+    companion object {
+        fun of(order: Order) = OrderStatusChangedEvent(
+            orderId = order.id,
+            event = OrderDto.OrderTrackingEvent.from(order),
+            storeId = order.store.id.takeIf { order.isVisibleToStore },
+        )
+    }
+}
 
 /**
  * 주문 상태 이벤트를 SSE 구독자가 붙어 있는 서버(들)로 전달하는 방법.
@@ -20,7 +32,7 @@ data class OrderStatusChangedEvent(
  * `order.events.relay` 설정으로 고른다. ADR 0007 참고.
  */
 interface OrderEventRelay {
-    fun relay(orderId: Long, event: OrderDto.OrderTrackingEvent)
+    fun relay(change: OrderStatusChangedEvent)
 }
 
 /**
@@ -41,7 +53,7 @@ class OrderStatusChangedListener(
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     fun onStatusChanged(event: OrderStatusChangedEvent) {
         statusCounters[event.event.status]?.increment()
-        orderEventRelay.relay(event.orderId, event.event)
+        orderEventRelay.relay(event)
     }
 }
 
@@ -50,7 +62,7 @@ class OrderStatusChangedListener(
 class LocalOrderEventRelay(
     private val orderEventPublisher: OrderEventPublisher,
 ) : OrderEventRelay {
-    override fun relay(orderId: Long, event: OrderDto.OrderTrackingEvent) {
-        orderEventPublisher.publish(orderId, event)
+    override fun relay(change: OrderStatusChangedEvent) {
+        orderEventPublisher.deliver(change)
     }
 }

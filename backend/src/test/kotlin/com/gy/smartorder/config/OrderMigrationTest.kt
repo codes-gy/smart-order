@@ -89,4 +89,16 @@ class OrderMigrationTest {
         assertThat(jdbc.queryForList("select id, status, updated_at from orders order by id")).isEqualTo(before)
         assertThat(jdbc.queryForObject("select count(*) from orders where payment_expires_at is not null", Int::class.java)).isZero()
     }
+
+    @Test
+    fun `V8은 이미 접수를 기다리던 주문을 자동 취소 대상으로 만들지 않는다`() {
+        migrate("7")
+        insertOrder(1, totalPrice = 4500)
+        val before = jdbc.queryForList("select id, status, updated_at from orders")
+
+        migrate("8")
+
+        assertThat(jdbc.queryForList("select id, status, updated_at from orders")).isEqualTo(before)
+        assertThat(jdbc.queryForObject("select count(*) from orders where accept_expires_at is not null", Int::class.java)).isZero()
+    }
 }

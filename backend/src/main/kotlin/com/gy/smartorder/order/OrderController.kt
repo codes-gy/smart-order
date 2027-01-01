@@ -95,6 +95,13 @@ class OrderController(
         return ResponseEntity.ok(res)
     }
 
+    /** 매장 화면용 SSE. 새 주문(PENDING)과 상태 변경을 받는다. 목록은 담지 않으므로 이벤트가 오면 위 목록을 다시 읽는다. */
+    @GetMapping("/store/{storeId}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    fun streamStoreOrders(
+        @PathVariable storeId: Long,
+        authentication: Authentication,
+    ): SseEmitter = orderService.subscribeToStoreOrders(storeId, authentication.principalId())
+
     /** 회원이 결제하지 않은 자기 주문을 취소한다. 결제된 주문은 409 (docs/adr/0017). */
     @PostMapping("/{orderId}/cancel")
     fun cancelUnpaidOrder(

@@ -3,7 +3,7 @@
  * 화면 타입으로 바꾸는 일은 mappers.ts가 한다. (모양이 같은 응답은 화면 타입을 그대로 쓴다.)
  */
 import type { PackagingType } from "@/types/cart.types";
-import type { OrderStatus } from "@/types/order.types";
+import type { CancelReason, OrderStatus } from "@/types/order.types";
 
 /** GET /stores/{storeId}/categories — backend CategoryDto.CategoryResponse */
 export interface BackendCategory {
@@ -46,6 +46,7 @@ export interface BackendOrder {
   useStamp: boolean;
   /** 결제 기한. 결제되지 않은 주문에만 있다 */
   paymentExpiresAt: string | null;
+  cancelReason: CancelReason | null;
   createdAt: string;
   updatedAt: string;
 }

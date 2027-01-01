@@ -56,6 +56,9 @@ export interface ConfirmPaymentResponse {
  */
 export type OrderStatus = "PAYMENT_PENDING" | "EXPIRED" | "PENDING" | "ACCEPTED" | "PREPARING" | "READY" | "PICKED_UP" | "CANCELLED";
 
+/** 취소된 이유: 고객이 결제 전에 취소, 매장이 거절하거나 취소, 매장이 기한 안에 받지 않아 자동 취소 */
+export type CancelReason = "CUSTOMER" | "STORE" | "NOT_ACCEPTED";
+
 /** SSE(또는 REST Polling 폴백)로 전달되는 주문 상태 갱신 이벤트 */
 export interface OrderTrackingEvent {
   orderId: ID;
@@ -73,4 +76,8 @@ export interface OrderHistoryItem {
   /** 예: "아메리카노 외 1건" */
   itemsSummary: string;
   createdAt: string;
+  /** 매장이 받아야 하는 기한. 접수를 기다리는 주문에만 있다 */
+  acceptExpiresAt: string | null;
+  /** 취소되지 않았거나 이유를 남기기 전 주문이면 null */
+  cancelReason: CancelReason | null;
 }

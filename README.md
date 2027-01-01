@@ -30,6 +30,7 @@
 | 같은 멱등성 키로 다른 내용의 주문이 와도 처음 주문을 성공으로 돌려줬어요 | 요청 지문(정렬 후 SHA-256)을 주문에 저장해 비교하고, 다르면 409 `IDEMPOTENCY_KEY_REUSED` ([ADR 0015](docs/adr/0015-idempotency-request-fingerprint.md)) | 내용이 다른 8건 동시: 전에는 모두 201, 지금은 201 1건, 409 7건, 주문 1건 |
 | 수량 상한이 없어 4,500원 메뉴를 477,219개 주문하면 금액이 넘쳐 0원 주문이 되고, 그대로 결제가 승인됐어요 | 항목 수량 99개, 주문 항목 50개 상한, Long 계산과 범위 확인, DB CHECK ([ADR 0016](docs/adr/0016-order-quantity-and-amount-limits.md)) | 같은 요청이 201(0원)에서 400으로. 금액이 넘치면 400 `ORDER_AMOUNT_OUT_OF_RANGE` |
 | 결제에 실패하거나 화면을 떠나면 주문이 `PENDING`으로 남아 매장 큐에 보이고, 쿠폰과 스탬프는 쓴 채로 묶였어요 | 결제 전 상태(`PAYMENT_PENDING`)와 10분 결제 기한, 행 잠금으로 만료와 결제 승인을 한 줄로 ([ADR 0017](docs/adr/0017-unpaid-order-state-and-expiry.md)) | 결제와 만료와 취소를 동시에 보내도 하나만 성공하고 쿠폰과 스탬프는 한 번만 복원(PostgreSQL 16) |
+| 매장은 새 주문이 와도 알림이 없었고, 받지 않은 주문은 결제된 채로 계속 남았어요 | 매장 단위 실시간 알림과 5분 접수 기한, 지나면 취소하고 환불 ([ADR 0019](docs/adr/0019-store-order-alerts-and-accept-deadline.md)) | 접수와 자동 취소를 PostgreSQL에서 20회 부딪쳐 매번 하나만 이김(`UnacceptedOrderConcurrencyTest`) |
 | SSE가 커밋 전에 나가고, 서버가 여러 대면 다른 서버 구독자에게 가지 않았어요 | 커밋 뒤 Redis Pub/Sub으로 모든 서버에 전달 ([ADR 0007](docs/adr/0007-redis-pubsub-sse-relay-after-commit.md)) | 서버 두 대: B 변경 → A 구독자 0회 → 1회, 롤백 시 미전송 ([기록](docs/troubleshooting/sse-before-commit-and-single-instance.md)) |
 | 프론트가 전부 mock이라 백엔드를 부른 적이 없고, 토큰 갱신·메뉴 필드·SSE 인증이 백엔드와 어긋났어요 | 실제 API 호출 + 계약 차이는 `mappers.ts` 한 곳에서 ([ADR 0008](docs/adr/0008-frontend-calls-backend-through-mappers.md)) | 프론트 api 모듈로 로컬 백엔드 주문→픽업 계약 테스트 통과, 단위 테스트 13건 ([기록](docs/troubleshooting/frontend-mock-contract-mismatch.md)) |
 | 주문 시 매장 영업 상태·메뉴 소속·숨김 메뉴·옵션 구조를 보지 않았어요 | 409 `STORE_NOT_OPEN`/`ORDER_VALIDATION_FAILED`, 400 `INVALID_OPTIONS` | 테스트 9건 중 8건 실패 → 통과 ([기록](docs/troubleshooting/order-validation-store-menu-options.md)) |
@@ -73,6 +74,7 @@
 - 낼 돈이 있는 주문은 `PAYMENT_PENDING`에서 시작하고 결제가 승인돼야 `PENDING`이 되어 매장에 보여요. 10분 안에 결제하지 않으면 `EXPIRED`가 되고 쿠폰과 스탬프를 돌려줘요. 0원 주문은 바로 `PENDING`이에요
 - 고객은 주문 추적 화면에서 결제 대기 주문을 이어서 결제하거나 취소(`POST /orders/{id}/cancel`)할 수 있어요
 - **SSE 주문 추적**: 상태 변경이 커밋된 뒤 Redis Pub/Sub으로 모든 서버에 전달해 구독자에게 이벤트, 15초 PING 하트비트
+- **매장 새 주문 알림**: 결제된 주문이 들어오면 매장 화면에 소리, 토스트, 브라우저 알림. 5분 안에 받지 않으면 자동 취소, 환불, 쿠폰과 스탬프 복원
 - 회원 본인 주문 내역 `GET /orders/me`
 
 ### 5. Auth / Member / Coupon / Payment
@@ -190,6 +192,7 @@ SMARTORDER_IT_REDIS_PORT=6379 ./gradlew test --tests "*MultiInstanceOrderEventTe
 SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gradlew test --tests "*FlywaySchemaValidationTest" --tests "*OrderMigrationTest"
 ```
 
+- 2027-01-02 로컬 결과(매장 알림): Redis 환경변수를 주고 전체 **338건 중 334건 통과, 실패 0**(H2). 건너뛴 4건은 PostgreSQL이 필요한 마이그레이션 검사로 따로 돌려 통과. `StoreOrderAlertTest`와 `UnacceptedOrderConcurrencyTest`는 PostgreSQL 16에서도 통과. 프론트 단위 51건 통과, lint와 build 성공, 계약 테스트 1건 통과.
 - 2026-12-27 로컬 결과(결제 전 주문): Redis와 Flyway DB 환경변수를 주고 전체 **299건, 실패 0, 건너뜀 0**(H2). `UnpaidOrderConcurrencyTest`를 포함한 동시성, 통합 테스트는 PostgreSQL 16에서도 통과. 프론트 단위 40건 통과, lint와 build 성공, 계약 테스트 1건 통과.
 - 2026-12-27 로컬 결과(수량 상한): Redis와 Flyway DB 환경변수를 주고 전체 **267건, 실패 0, 건너뜀 0**(H2, 마이그레이션 검사는 PostgreSQL 16). 프론트 단위 35건 통과, lint와 build 성공.
 - 2026-12-26 로컬 결과(멱등성 지문): Redis와 Flyway DB 환경변수를 주고 전체 **262건, 실패 0, 건너뜀 0**(H2). `OrderFlowIntegrationTest`, `OrderStatusConcurrencyTest`, `RewardConcurrencyTest`는 PostgreSQL 16에서도 통과. 프론트 단위 29건 통과, lint와 build 성공.
@@ -202,7 +205,7 @@ SMARTORDER_IT_FLYWAY_URL=jdbc:postgresql://localhost:5432/smartorder_flyway ./gr
 
 ```bash
 cd frontend
-npm test                                         # vitest 단위 테스트(매퍼, SSE 파서, apiClient, JSON-LD, 멱등성 키, 장바구니 상한, 결제 실패 처리)
+npm test                                         # vitest 단위 테스트(매퍼, SSE 파서, 매장 실시간 구독, 새 주문 찾기, apiClient, JSON-LD, 멱등성 키, 장바구니 상한, 결제 실패 처리)
 npm run lint && npm run build
 
 # 프론트 api 모듈 ↔ 실제 백엔드 계약 테스트 (백엔드·시드 필요, 없으면 건너뜀)
@@ -223,6 +226,7 @@ E2E_SMS_CODE_CMD='docker exec smartorder-redis redis-cli GET sms:auth:{phone}' n
 - **SMS**: 실제 발송 벤더 미연동(로그 mock). 프록시 뒤 배포 시 클라이언트 IP 설정(`server.forward-headers-strategy`) 필요.
 - **결제**([ADR 0012](docs/adr/0012-refund-on-cancel-through-gateway-port-with-retry.md)): 실제 PG 승인·환불 API는 미연동이에요. 취소 환불은 가짜 어댑터(`FakePaymentGateway`)로만 동작하고, 재시도가 멈춘 건(`REFUND_FAILED`, 다음 시각 없음)은 로그·지표로만 보여요. 부분 환불 없음.
 - **결제 전 주문**([ADR 0017](docs/adr/0017-unpaid-order-state-and-expiry.md)): 이 상태가 생기기 전의 미결제 `PENDING` 주문은 자동으로 정리하지 않아 매장 큐에 남아요. 만료는 기한보다 최대 한 주기(기본 30초)쯤 늦을 수 있어요.
+- **매장 자동 접수**: 매장 설정의 `isAutoAccept`는 저장만 되고 아직 쓰지 않아요. 켜져 있어도 5분 안에 직접 받지 않으면 취소돼요([ADR 0019](docs/adr/0019-store-order-alerts-and-accept-deadline.md)).
 - **SSE**: Redis Pub/Sub은 메시지를 저장하지 않아, 구독 서버가 잠깐 끊긴 사이 이벤트는 REST 폴링 폴백으로만 메워져요. 동시 구독 수 한계는 미측정이에요. SSE 연결이 끊길 때 Spring Security 비동기 디스패치 `AccessDeniedException`이 ERROR 로그로 찍혀요(응답 영향 없음, 미수정).
 - **waitingOrderCount**: 매장 목록 응답에서 항상 0이에요(집계 미구현).
 - **토큰 무효화**([ADR 0009](docs/adr/0009-revoke-member-tokens-by-redis-timestamp-fail-closed.md)): Redis가 회원·매장 인증의 필수 의존성이에요 — Redis에 닿지 못하면 회원 API와 매장 API는 503이에요(공개 조회는 계속 동작). 기기별 로그아웃은 4차에 추가했지만([ADR 0010](docs/adr/0010-device-sessions-by-refresh-token-jti.md)) 4차 이전 발급 토큰은 만료(최대 14일)까지 기기별로 끊을 수 없어요. 매장 토큰도 이제 Redis를 확인해 Redis 장애 시 POS도 503이에요([ADR 0011](docs/adr/0011-revoke-store-admin-tokens-on-logout-and-password-change.md)). JWT `iat`가 초 단위라 로그아웃 직후 1초 안에 다시 로그인한 토큰도 거부될 수 있어요. 운영 네트워크에서의 Redis 조회 지연은 미측정이에요.

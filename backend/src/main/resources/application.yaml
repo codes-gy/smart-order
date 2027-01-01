@@ -31,6 +31,10 @@ order:
   payment:
     expires-in: ${ORDER_PAYMENT_EXPIRES_IN:10m}
     expiry-interval-ms: ${ORDER_PAYMENT_EXPIRY_INTERVAL_MS:30000}
+  # 매장이 주문을 받아야 하는 시간과 검사 주기(docs/adr/0019). 지나면 취소하고 환불한다. 바꾸면 그 뒤에 접수된 주문부터 적용된다.
+  accept:
+    expires-in: ${ORDER_ACCEPT_EXPIRES_IN:5m}
+    cancel-interval-ms: ${ORDER_ACCEPT_CANCEL_INTERVAL_MS:10000}
 
 # 결제 어댑터와 주문 취소 환불(docs/adr/0012). 실제 PG 어댑터는 아직 없다 — fake는 네트워크를 쓰지 않는다.
 payment:
