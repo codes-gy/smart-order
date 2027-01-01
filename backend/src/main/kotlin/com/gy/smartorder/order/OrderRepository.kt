@@ -1,6 +1,7 @@
 package com.gy.smartorder.order
 
 import jakarta.persistence.LockModeType
+import org.springframework.data.domain.Limit
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
@@ -9,10 +10,24 @@ import org.springframework.data.repository.query.Param
 import java.time.LocalDateTime
 
 interface OrderRepository : JpaRepository<Order, Long> {
-    /** 매장 주문 큐/내역. 결제 기한이 남아 있는(결제되지 않은) 주문은 뺀다([Order.isVisibleToStore]와 같은 기준). */
-    fun findByStoreIdAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId: Long): List<Order>
-    fun findByStoreIdAndStatusAndPaymentExpiresAtIsNullOrderByCreatedAtDesc(storeId: Long, status: OrderStatus): List<Order>
-    fun findByMemberIdOrderByCreatedAtDesc(memberId: Long): List<Order>
+    /**
+     * 매장 주문 목록 한 쪽. [beforeId]보다 먼저 만들어진 주문을 최신순으로 읽는다.
+     * 결제 기한이 남아 있는(결제되지 않은) 주문은 뺀다([Order.isVisibleToStore]와 같은 기준).
+     */
+    @Query(
+        "select o from Order o where o.store.id = :storeId and o.paymentExpiresAt is null " +
+            "and o.status in :statuses and o.id < :beforeId order by o.id desc",
+    )
+    fun findStorePage(
+        @Param("storeId") storeId: Long,
+        @Param("statuses") statuses: Collection<OrderStatus>,
+        @Param("beforeId") beforeId: Long,
+        limit: Limit,
+    ): List<Order>
+
+    /** 회원 주문 내역 한 쪽. [beforeId]보다 먼저 만들어진 주문을 최신순으로 읽는다. */
+    @Query("select o from Order o where o.memberId = :memberId and o.id < :beforeId order by o.id desc")
+    fun findMemberPage(@Param("memberId") memberId: Long, @Param("beforeId") beforeId: Long, limit: Limit): List<Order>
 
     /** 멱등성 키(X-Idempotency-Key) 조회. 동일 키로 재요청 시 새 주문을 만들지 않고 이 결과를 재사용한다. */
     fun findByIdempotencyKey(idempotencyKey: String): Order?

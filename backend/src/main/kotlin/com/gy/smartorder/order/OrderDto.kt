@@ -15,6 +15,9 @@ const val MAX_ITEM_QUANTITY = 99
 /** 한 주문에 담을 수 있는 최대 항목 수. 프론트 `utils/constants.ts`의 MAX_ORDER_ITEMS와 맞춘다. */
 const val MAX_ORDER_ITEMS = 50
 
+/** 주문 목록 한 쪽의 최대 건수. 더 크게 요청해도 이만큼만 준다. */
+const val MAX_ORDER_PAGE_SIZE = 50
+
 class OrderDto {
 
     /** 검증 실패 사유. 프론트 `ValidateOrderIssue.reason`과 값을 맞춘다. */
@@ -178,6 +181,18 @@ class OrderDto {
             }
         }
     }
+
+    /** 주문 목록 한 쪽. 프론트 `CursorResponse<OrderHistoryItem>`과 같은 모양이다. */
+    data class OrderPageResponse(
+        val result: List<OrderSummaryResponse>,
+        val meta: PageMeta,
+    )
+
+    /** [nextCursor]는 이 쪽의 마지막 주문 번호. 다음 쪽이 없으면 null이다. */
+    data class PageMeta(
+        val nextCursor: String?,
+        val hasNext: Boolean,
+    )
 
     /**
      * SSE(또는 REST Polling 폴백)로 전달되는 주문 상태 갱신 이벤트.

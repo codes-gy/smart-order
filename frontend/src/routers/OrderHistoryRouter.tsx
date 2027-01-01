@@ -1,8 +1,9 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Header } from "@/components/ui/layout/Header";
 import { BottomNav } from "@/components/ui/layout/BottomNav";
+import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorAlert } from "@/components/ui/ErrorAlert";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -12,7 +13,13 @@ import { orderApi } from "@/api/orderApi";
 
 /** 주문 내역 페이지 조립. 진행 중인 주문은 실시간 추적(F-04) 페이지로 이어진다 */
 export function OrderHistoryRouter() {
-  const historyQuery = useQuery({ queryKey: ["orders", "history"], queryFn: () => orderApi.history() });
+  const historyQuery = useInfiniteQuery({
+    queryKey: ["orders", "history"],
+    queryFn: ({ pageParam }) => orderApi.history({ cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.meta.nextCursor ?? undefined,
+  });
+  const orders = historyQuery.data?.pages.flatMap((page) => page.result) ?? [];
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -25,7 +32,7 @@ export function OrderHistoryRouter() {
           </div>
         ) : historyQuery.isError ? (
           <ErrorAlert layout="page" onRetry={() => historyQuery.refetch()} />
-        ) : historyQuery.data.length === 0 ? (
+        ) : orders.length === 0 ? (
           <EmptyState
             icon={<IconReceipt className="h-10 w-10" />}
             title="주문 내역이 없어요"
@@ -33,9 +40,21 @@ export function OrderHistoryRouter() {
           />
         ) : (
           <div className="space-y-3 p-4">
-            {historyQuery.data.map((order) => (
+            {orders.map((order) => (
               <OrderHistoryListItem key={order.orderId} order={order} />
             ))}
+            {historyQuery.hasNextPage && (
+              <Button
+                type="button"
+                variant="outline"
+                fullWidth
+                isLoading={historyQuery.isFetchingNextPage}
+                loadingText="불러오는 중"
+                onClick={() => historyQuery.fetchNextPage()}
+              >
+                이전 주문 더 보기
+              </Button>
+            )}
           </div>
         )}
       </main>

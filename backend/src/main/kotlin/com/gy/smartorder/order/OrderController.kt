@@ -48,12 +48,14 @@ class OrderController(
         return ResponseEntity.status(HttpStatus.CREATED).body(res)
     }
 
-    /** 회원 본인의 주문 내역(최신순, F-04). `/orders/{orderId}`보다 구체적인 경로라 먼저 매칭된다. */
+    /** 회원 본인의 주문 내역 한 쪽(최신순, F-04). `/orders/{orderId}`보다 구체적인 경로라 먼저 매칭된다. */
     @GetMapping("/me")
     fun getMyOrders(
         @AuthenticationPrincipal memberId: Long,
-    ): ResponseEntity<List<OrderDto.OrderSummaryResponse>> {
-        return ResponseEntity.ok(orderService.getMyOrders(memberId))
+        @RequestParam(required = false) cursor: Long?,
+        @RequestParam(defaultValue = "20") limit: Int,
+    ): ResponseEntity<OrderDto.OrderPageResponse> {
+        return ResponseEntity.ok(orderService.getMyOrders(memberId, cursor, limit))
     }
 
     /**
@@ -80,14 +82,16 @@ class OrderController(
         return ResponseEntity.ok(res)
     }
 
-    /** 매장 관리자 주문 큐/내역 (F-05). status 미지정 시 전체 내역을 반환한다. STORE_ADMIN 본인 매장만 가능. */
+    /** 매장 관리자 주문 목록 한 쪽(F-05). status는 여러 번 줄 수 있고, 없으면 모든 상태다. STORE_ADMIN 본인 매장만 가능. */
     @GetMapping("/store/{storeId}")
     fun getOrdersByStore(
         @PathVariable storeId: Long,
-        @RequestParam(required = false) status: OrderStatus?,
+        @RequestParam(required = false) status: List<OrderStatus>?,
+        @RequestParam(required = false) cursor: Long?,
+        @RequestParam(defaultValue = "20") limit: Int,
         authentication: Authentication,
-    ): ResponseEntity<List<OrderDto.OrderSummaryResponse>> {
-        val res = orderService.getOrdersByStore(storeId, status, authentication.principalId())
+    ): ResponseEntity<OrderDto.OrderPageResponse> {
+        val res = orderService.getOrdersByStore(storeId, status.orEmpty(), cursor, limit, authentication.principalId())
         return ResponseEntity.ok(res)
     }
 
