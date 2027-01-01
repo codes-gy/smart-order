@@ -1,5 +1,6 @@
 package com.gy.smartorder.order
 
+import com.gy.smartorder.support.sentOrderEvents
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -16,14 +17,6 @@ class OrderEventPublisherTest {
     private val publisher = OrderEventPublisher()
 
     private fun event(status: OrderStatus) = OrderDto.OrderTrackingEvent("1", status, LocalDateTime.now(), "")
-
-    /** 연결되기 전의 emitter는 보낸 이벤트를 모아 둔다. 그 안에서 상태가 나온 순서를 읽는다. */
-    private fun sentStatuses(emitter: SseEmitter): List<OrderStatus> {
-        val field = emitter.javaClass.superclass.getDeclaredField("earlySendAttempts").apply { isAccessible = true }
-        return (field.get(emitter) as Collection<*>)
-            .map { it!!.javaClass.getDeclaredMethod("getData").apply { isAccessible = true }.invoke(it) }
-            .filterIsInstance<OrderDto.OrderTrackingEvent>().map { it.status }
-    }
 
     @Test
     fun `마지막 구독이 끊기는 순간 같은 주문을 다시 구독해도 새 구독이 사라지지 않는다`() {
@@ -73,7 +66,7 @@ class OrderEventPublisherTest {
         val emitter = subscription.get(5, TimeUnit.SECONDS)
         publishing.get(5, TimeUnit.SECONDS)
 
-        assertThat(sentStatuses(emitter)).containsExactly(OrderStatus.PENDING, OrderStatus.ACCEPTED)
+        assertThat(emitter.sentOrderEvents().map { it.status }).containsExactly(OrderStatus.PENDING, OrderStatus.ACCEPTED)
     }
 
     @Test
@@ -82,5 +75,19 @@ class OrderEventPublisherTest {
             .isInstanceOf(IllegalStateException::class.java)
 
         assertThat(publisher.subscriberCount(1L)).isZero()
+    }
+
+    @Test
+    fun `서버가 종료를 시작하면 모든 구독을 닫는다`() {
+        val order = publisher.subscribe(1L) { event(OrderStatus.PENDING) }
+        val store = publisher.subscribeStore(7L)
+
+        publisher.closeAll()
+
+        // 닫힌 emitter에는 더 보낼 수 없다.
+        listOf(order, store).forEach {
+            assertThatThrownBy { it.send("x") }.isInstanceOf(IllegalStateException::class.java)
+        }
+        assertThat(publisher.subscriberCount(1L) + publisher.storeSubscriberCount(7L)).isZero()
     }
 }

@@ -47,7 +47,7 @@ class MultiInstanceOrderEventTest {
 
     private fun port(ctx: ConfigurableApplicationContext) = (ctx as WebServerApplicationContext).webServer!!.port
 
-    private fun scenario(relay: String): List<String> {
+    private fun scenario(relay: String, asStore: Boolean = false): List<String> {
         val a = start(relay, "create")
         val b = start(relay, "none")
         try {
@@ -64,18 +64,19 @@ class MultiInstanceOrderEventTest {
             val memberToken = jwt.generateAccessToken(501L, "USER")
             val storeToken = jwt.generateAccessToken(store.id, JwtTokenProvider.ROLE_STORE_ADMIN)
 
-            // 1) 고객은 A에 SSE로 붙는다.
+            // 1) 고객(또는 매장)은 A에 SSE로 붙는다.
+            val path = if (asStore) "/orders/store/${store.id}/events" else "/orders/${order.id}/events"
             val dataLines = LinkedBlockingQueue<String>()
             val sse = http.sendAsync(
-                HttpRequest.newBuilder(URI("http://localhost:${port(a)}/orders/${order.id}/events"))
-                    .header("Authorization", "Bearer $memberToken").header("Accept", "text/event-stream").GET().build(),
+                HttpRequest.newBuilder(URI("http://localhost:${port(a)}$path"))
+                    .header("Authorization", "Bearer ${if (asStore) storeToken else memberToken}").header("Accept", "text/event-stream").GET().build(),
                 HttpResponse.BodyHandlers.ofLines(),
             )
             val reader = thread(isDaemon = true) {
                 runCatching { sse.get(10, TimeUnit.SECONDS).body().forEach { if (it.startsWith("data:")) dataLines.add(it) } }
             }
-            // 첫 이벤트(현재 상태 PENDING)가 오면 구독이 등록된 것이다.
-            assertThat(dataLines.poll(10, TimeUnit.SECONDS)).contains("PENDING")
+            // 첫 이벤트(고객은 현재 상태 PENDING, 매장은 ping)가 오면 구독이 등록된 것이다.
+            assertThat(dataLines.poll(10, TimeUnit.SECONDS)).contains(if (asStore) "ping" else "PENDING")
 
             // 2) 매장은 B로 상태를 바꾼다.
             val patch = http.send(
@@ -103,6 +104,13 @@ class MultiInstanceOrderEventTest {
     @Test
     fun `Redis 전달을 쓰면 다른 서버로 들어간 상태 변경이 이 서버 구독자에게 한 번 간다`() {
         val received = scenario(relay = "redis")
+
+        assertThat(received.filter { it.contains("ACCEPTED") }).hasSize(1)
+    }
+
+    @Test
+    fun `매장 구독도 다른 서버로 들어간 상태 변경을 한 번 받는다`() {
+        val received = scenario(relay = "redis", asStore = true)
 
         assertThat(received.filter { it.contains("ACCEPTED") }).hasSize(1)
     }

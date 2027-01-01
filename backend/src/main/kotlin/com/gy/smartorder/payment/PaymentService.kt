@@ -3,14 +3,16 @@ package com.gy.smartorder.payment
 import com.gy.smartorder.common.exception.ConflictException
 import com.gy.smartorder.common.exception.ForbiddenException
 import com.gy.smartorder.common.exception.NotFoundException
-import com.gy.smartorder.order.OrderDto
 import com.gy.smartorder.order.OrderRepository
 import com.gy.smartorder.order.OrderStatus
 import com.gy.smartorder.order.OrderStatusChangedEvent
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
+import java.time.LocalDateTime
 
 @Service
 @Transactional(readOnly = true)
@@ -18,6 +20,8 @@ class PaymentService(
     private val paymentRepository: PaymentRepository,
     private val orderRepository: OrderRepository,
     private val applicationEventPublisher: ApplicationEventPublisher,
+    /** 매장이 주문을 받아야 하는 시간(docs/adr/0019). */
+    @Value("\${order.accept.expires-in:5m}") private val acceptWindow: Duration,
 ) {
 
     @Transactional
@@ -93,9 +97,9 @@ class PaymentService(
 
         // 결제가 승인되면 매장에 보인다. 결제 대기 상태가 생기기 전의 PENDING 주문은 이미 보이므로 그대로 둔다.
         if (order.status == OrderStatus.PAYMENT_PENDING) {
-            order.markPaid()
+            order.placeToStore(acceptUntil = LocalDateTime.now().plus(acceptWindow))
             orderRepository.flush()
-            applicationEventPublisher.publishEvent(OrderStatusChangedEvent(order.id, OrderDto.OrderTrackingEvent.from(order)))
+            applicationEventPublisher.publishEvent(OrderStatusChangedEvent.of(order))
         }
 
         return PaymentDto.PaymentConfirmResponse.from(savedPayment)

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NOT_ACCEPTED_MESSAGE } from "@/api/mappers";
 import { Card } from "@/components/ui/Card";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import type { OrderHistoryItem, OrderStatus } from "@/types/order.types";
@@ -42,6 +43,7 @@ export function OrderHistoryListItem({ order }: OrderHistoryListItemProps) {
         <Badge variant={STATUS_VARIANT[order.status]}>{STATUS_LABEL[order.status]}</Badge>
       </div>
       <p className="truncate text-sm text-foreground/60">{order.itemsSummary}</p>
+      {order.cancelReason === "NOT_ACCEPTED" && <p className="text-sm text-danger">{NOT_ACCEPTED_MESSAGE}</p>}
       <div className="flex items-center justify-between text-sm text-foreground/70">
         <span>{new Date(order.createdAt).toLocaleDateString("ko-KR")}</span>
         <span className="font-semibold text-foreground">{order.totalAmount.toLocaleString()}원</span>

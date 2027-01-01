@@ -47,6 +47,13 @@ interface OrderRepository : JpaRepository<Order, Long> {
     )
     fun findOverdueUnpaidIds(@Param("now") now: LocalDateTime, pageable: Pageable): List<Long>
 
+    /** 매장이 기한 안에 받지 않은 주문 ID(오래된 순). 취소는 한 건씩 잠그고 상태를 다시 확인한 뒤에 한다. */
+    @Query(
+        "select o.id from Order o where o.status = com.gy.smartorder.order.OrderStatus.PENDING " +
+            "and o.acceptExpiresAt <= :now order by o.acceptExpiresAt",
+    )
+    fun findOverdueUnacceptedIds(@Param("now") now: LocalDateTime, pageable: Pageable): List<Long>
+
     fun findFirstByMemberIdAndStatusAndCouponId(memberId: Long, status: OrderStatus, couponId: Long): Order?
     fun findFirstByMemberIdAndStatusAndUseStampTrue(memberId: Long, status: OrderStatus): Order?
 }

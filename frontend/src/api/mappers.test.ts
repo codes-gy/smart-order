@@ -69,6 +69,13 @@ describe("주문 상태", () => {
     expect(nextOrderStatus("EXPIRED")).toBeNull();
   });
 
+  it("매장이 받지 않아 취소된 주문은 취소 이유를 알려 준다", () => {
+    const order = { id: "42", status: "CANCELLED", cancelReason: "NOT_ACCEPTED" } as BackendOrder;
+
+    expect(toTrackingEvent(order).message).toBe("매장이 주문을 확인하지 못해 자동으로 취소됐어요");
+    expect(toTrackingEvent({ ...order, cancelReason: "STORE" }).message).toBe("주문이 취소됐어요");
+  });
+
   it("REST 폴링 응답(OrderResponse)을 추적 이벤트로 바꾸며 상태 문구를 채운다", () => {
     const order = { id: "42", status: "READY", updatedAt: "2026-12-05T10:00:00" } as BackendOrder;
 

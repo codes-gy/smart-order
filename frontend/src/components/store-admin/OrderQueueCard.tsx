@@ -43,6 +43,9 @@ export interface OrderQueueCardProps {
 /** 매장 관리자 주문 큐 카드. 다음 단계 진행/거절 버튼을 제공한다 (F-05) */
 export function OrderQueueCard({ order, onAdvance, onCancel, isBusy }: OrderQueueCardProps) {
   const nextActionLabel = NEXT_ACTION_LABEL[order.status];
+  const acceptUntil =
+    order.acceptExpiresAt &&
+    new Date(order.acceptExpiresAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
   const canCancel = order.status === "PENDING" || order.status === "ACCEPTED";
 
   return (
@@ -57,6 +60,7 @@ export function OrderQueueCard({ order, onAdvance, onCancel, isBusy }: OrderQueu
         </span>
         <span className="font-semibold text-foreground">{order.totalAmount.toLocaleString()}원</span>
       </div>
+      {acceptUntil && <p className="text-sm text-warning-text">{acceptUntil}까지 받지 않으면 자동으로 취소돼요</p>}
       {(nextActionLabel || canCancel) && (
         <div className="flex gap-2">
           {canCancel && (

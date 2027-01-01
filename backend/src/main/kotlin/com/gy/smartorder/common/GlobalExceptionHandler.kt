@@ -4,6 +4,7 @@ import com.gy.smartorder.common.exception.ApiException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.MethodArgumentNotValidException
@@ -20,9 +21,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestControllerAdvice
 class GlobalExceptionHandler {
 
+    /** SSE 구독은 Accept가 text/event-stream뿐이다. 타입을 정해 두지 않으면 본문을 쓰지 못해 403, 404가 500이 된다. */
     @ExceptionHandler(ApiException::class)
     fun handleApiException(ex: ApiException): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(ex.status)
+            .contentType(MediaType.APPLICATION_JSON)
             .body(ErrorResponse(ex.code, ex.message ?: "요청을 처리할 수 없습니다.", ex.details))
 
     @ExceptionHandler(MethodArgumentNotValidException::class)

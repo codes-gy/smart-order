@@ -37,6 +37,8 @@ class OrderService(
     private val refundProcessor: RefundProcessor,
     /** 주문을 만든 뒤 결제를 기다리는 시간(docs/adr/0017). */
     @Value("\${order.payment.expires-in:10m}") private val paymentWindow: Duration = Duration.ofMinutes(10),
+    /** 매장이 주문을 받아야 하는 시간(docs/adr/0019). */
+    @Value("\${order.accept.expires-in:5m}") private val acceptWindow: Duration = Duration.ofMinutes(5),
 )
 {
     /** 주문 생성 직전 재고/판매상태를 서버 기준으로 재검증한다 (PRD 3.3, F-03). */
@@ -107,9 +109,11 @@ class OrderService(
         order.totalPrice = toAmount((itemsAmount - couponDiscount - stampDiscount).coerceAtLeast(0))
 
         // 낼 돈이 있으면 결제가 승인될 때까지 매장에 보이지 않는다. 0원이면 결제할 것이 없어 바로 접수 대기(PENDING)다.
-        if (order.totalPrice > 0) order.awaitPayment(until = LocalDateTime.now().plus(paymentWindow))
+        val now = LocalDateTime.now()
+        if (order.totalPrice > 0) order.awaitPayment(until = now.plus(paymentWindow)) else order.placeToStore(acceptUntil = now.plus(acceptWindow))
 
         val savedOrder = orderRepository.save(order)
+        if (savedOrder.isVisibleToStore) publishStatusChanged(savedOrder)
 
         return OrderDto.OrderCreateResponse(orderId = savedOrder.id.toString(), totalAmount = savedOrder.totalPrice)
     }
@@ -200,15 +204,32 @@ class OrderService(
         when (newStatus) {
             // 전이 규칙상 PICKED_UP에는 READY에서 한 번만 들어올 수 있어 적립도 주문당 한 번이다.
             OrderStatus.PICKED_UP -> memberService.earnStamp(order.memberId)
-            OrderStatus.CANCELLED -> {
-                restoreRewards(order)
-                // 결제가 있으면 환불을 예약한다. PG 호출은 이 트랜잭션이 커밋된 뒤에 한다(docs/adr/0012).
-                refundProcessor.requestRefund(order.id)
-            }
+            OrderStatus.CANCELLED -> cancelPlaced(order, CancelReason.STORE)
             else -> Unit
         }
         publishStatusChanged(order)
         return OrderDto.OrderResponse.from(order)
+    }
+
+    /**
+     * 매장이 기한 안에 받지 않은 주문을 취소하고 true를 돌려준다. 그 사이 매장이 받거나 거절했거나 다른 서버가 먼저
+     * 취소했으면 false. 매장의 상태 변경과 같은 행 잠금으로 줄을 서므로 둘 중 하나만 상태를 바꾼다(docs/adr/0019).
+     */
+    @Transactional
+    fun cancelUnacceptedOrder(orderId: Long, now: LocalDateTime): Boolean {
+        val order = orderRepository.findByIdForUpdate(orderId) ?: return false
+        val deadline = order.acceptExpiresAt
+        if (order.status != OrderStatus.PENDING || deadline == null || deadline.isAfter(now)) return false
+        cancelPlaced(order, CancelReason.NOT_ACCEPTED)
+        publishStatusChanged(order)
+        return true
+    }
+
+    /** 매장에 접수됐던 주문을 취소한다. 결제가 있으면 환불을 예약하고, PG 호출은 커밋된 뒤에 한다(docs/adr/0012). */
+    private fun cancelPlaced(order: Order, reason: CancelReason) {
+        order.cancel(reason)
+        restoreRewards(order)
+        refundProcessor.requestRefund(order.id)
     }
 
     /**
@@ -223,7 +244,7 @@ class OrderService(
         if (order.isVisibleToStore) {
             throw ConflictException("ORDER_ALREADY_PLACED", "이미 매장에 접수된 주문이에요. 취소는 매장에 문의해 주세요.")
         }
-        if (order.status == OrderStatus.PAYMENT_PENDING) closeUnpaid(order, OrderStatus.CANCELLED)
+        if (order.status == OrderStatus.PAYMENT_PENDING) closeUnpaid(order) { order.cancel(CancelReason.CUSTOMER) }
         return OrderDto.OrderResponse.from(order)
     }
 
@@ -236,13 +257,13 @@ class OrderService(
     fun expireUnpaidOrder(orderId: Long, now: LocalDateTime): Boolean {
         val order = orderRepository.findByIdForUpdate(orderId) ?: return false
         if (order.status != OrderStatus.PAYMENT_PENDING || order.paymentExpiresAt!!.isAfter(now)) return false
-        closeUnpaid(order, OrderStatus.EXPIRED)
+        closeUnpaid(order) { order.updateStatus(OrderStatus.EXPIRED) }
         return true
     }
 
     /** 잠근 결제 대기 주문을 끝낸다. 결제 기한은 남겨 두어 매장에는 계속 보이지 않는다. */
-    private fun closeUnpaid(order: Order, status: OrderStatus) {
-        order.updateStatus(status)
+    private fun closeUnpaid(order: Order, close: () -> Unit) {
+        close()
         restoreRewards(order)
         publishStatusChanged(order)
     }
@@ -263,7 +284,13 @@ class OrderService(
         // @LastModifiedDate(updatedAt)를 지금 시점에 반영해, 뒤이어 만드는 SSE 이벤트의 시각이 정확하게 한다.
         orderRepository.flush()
         // 구독자에게 바로 보내지 않고 이벤트만 남긴다. OrderStatusChangedListener가 커밋 뒤에 보낸다.
-        applicationEventPublisher.publishEvent(OrderStatusChangedEvent(order.id, OrderDto.OrderTrackingEvent.from(order)))
+        applicationEventPublisher.publishEvent(OrderStatusChangedEvent.of(order))
+    }
+
+    /** 매장 화면이 그 매장의 새 주문과 상태 변경을 받는 SSE 구독. STORE_ADMIN 본인 매장만 가능. */
+    fun subscribeToStoreOrders(storeId: Long, principalStoreId: Long): SseEmitter {
+        assertOwnStore(storeId, principalStoreId)
+        return orderEventPublisher.subscribeStore(storeId)
     }
 
     /**

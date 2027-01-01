@@ -133,6 +133,8 @@ class OrderDto {
         val items: List<OrderItemResponse>,
         /** 결제 기한. 결제되지 않은 주문에만 있다. */
         val paymentExpiresAt: LocalDateTime?,
+        /** 취소된 이유. 취소되지 않았거나 이유를 남기기 전 주문이면 null. */
+        val cancelReason: CancelReason?,
         val createdAt: LocalDateTime,
         val updatedAt: LocalDateTime,
     ) {
@@ -147,6 +149,7 @@ class OrderDto {
                 useStamp = order.useStamp,
                 items = order.orderItems.map { OrderItemResponse.from(it) },
                 paymentExpiresAt = order.paymentExpiresAt,
+                cancelReason = order.cancelReason,
                 createdAt = order.createdAt,
                 updatedAt = order.updatedAt,
             )
@@ -162,6 +165,9 @@ class OrderDto {
         val totalAmount: Int,
         val itemsSummary: String,
         val createdAt: LocalDateTime,
+        /** 매장이 받아야 하는 기한. 접수를 기다리는 주문에만 있다. */
+        val acceptExpiresAt: LocalDateTime?,
+        val cancelReason: CancelReason?,
     ) {
         companion object {
             fun from(order: Order): OrderSummaryResponse = OrderSummaryResponse(
@@ -172,6 +178,8 @@ class OrderDto {
                 totalAmount = order.totalPrice,
                 itemsSummary = buildItemsSummary(order.orderItems),
                 createdAt = order.createdAt,
+                acceptExpiresAt = order.acceptExpiresAt.takeIf { order.status == OrderStatus.PENDING },
+                cancelReason = order.cancelReason,
             )
 
             private fun buildItemsSummary(items: List<OrderItem>): String {
@@ -217,11 +225,14 @@ class OrderDto {
                 OrderStatus.CANCELLED to "주문이 취소됐어요",
             )
 
+            /** 프론트 mappers.ts의 NOT_ACCEPTED_MESSAGE와 같은 문구. */
+            private const val NOT_ACCEPTED_MESSAGE = "매장이 주문을 확인하지 못해 자동으로 취소됐어요"
+
             fun from(order: Order): OrderTrackingEvent = OrderTrackingEvent(
                 orderId = order.id.toString(),
                 status = order.status,
                 updatedAt = order.updatedAt,
-                message = STATUS_MESSAGE[order.status] ?: "",
+                message = if (order.cancelReason == CancelReason.NOT_ACCEPTED) NOT_ACCEPTED_MESSAGE else STATUS_MESSAGE[order.status] ?: "",
             )
         }
     }
