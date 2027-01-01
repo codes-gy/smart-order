@@ -255,11 +255,12 @@ class OrderService(
      * 구독 시점의 현재 상태를 첫 이벤트로 즉시 보내, 이미 상태가 진행된 뒤 접속한 클라이언트도
      * 다음 상태 변경을 기다리지 않고 바로 현재 상태를 알 수 있게 한다.
      */
-    fun subscribeToOrderEvents(orderId: Long, principalId: Long, isStoreAdmin: Boolean): SseEmitter {
-        val order = findOrderOrThrow(orderId)
-        assertOrderAccess(order, principalId, isStoreAdmin)
-        return orderEventPublisher.subscribe(orderId, OrderDto.OrderTrackingEvent.from(order))
-    }
+    fun subscribeToOrderEvents(orderId: Long, principalId: Long, isStoreAdmin: Boolean): SseEmitter =
+        orderEventPublisher.subscribe(orderId) {
+            val order = findOrderOrThrow(orderId)
+            assertOrderAccess(order, principalId, isStoreAdmin)
+            OrderDto.OrderTrackingEvent.from(order)
+        }
 
     /** 취소되거나 만료된 주문에서 쓴 쿠폰과 스탬프 리워드를 되돌린다. 결제 환불은 RefundProcessor가 맡는다. */
     private fun restoreRewards(order: Order) {
