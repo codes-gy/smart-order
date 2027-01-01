@@ -7,6 +7,8 @@ import org.springframework.stereotype.Component
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * 주문 단위 SSE 구독자 레지스트리 + 브로드캐스터 (프로젝트 지침 4절 SSE 규약, PRD 4.1).
@@ -28,12 +30,25 @@ class OrderEventPublisher {
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
     }
 
-    private val emittersByOrderId = ConcurrentHashMap<Long, CopyOnWriteArrayList<SseEmitter>>()
+    /** [lock]은 첫 이벤트(현재 상태)를 보내기 전에 상태 변경 이벤트가 먼저 나가지 않게 한다. */
+    private class Subscription(val emitter: SseEmitter) {
+        val lock = ReentrantLock()
+    }
 
-    /** 새 SSE 구독을 등록하고, 현재 주문 상태를 첫 이벤트로 즉시 보낸다. */
-    fun subscribe(orderId: Long, initialEvent: OrderDto.OrderTrackingEvent): SseEmitter {
+    /**
+     * 더하기와 빼기를 모두 compute 안에서 한다. 빈 목록인지 보고 지우는 사이에 새 구독이 들어오면 그 구독까지 지워진다
+     * (docs/troubleshooting/sse-subscription-lost-on-reconnect.md).
+     */
+    private val subscriptionsByOrderId = ConcurrentHashMap<Long, CopyOnWriteArrayList<Subscription>>()
+
+    /**
+     * 새 SSE 구독을 등록하고, 그다음에 [currentState]로 현재 주문 상태를 읽어 첫 이벤트로 보낸다.
+     * 먼저 읽고 등록하면 그 사이에 커밋된 상태 변경을 이 구독자가 받지 못한다. 읽는 동안 온 이벤트는 첫 이벤트 뒤에 나간다.
+     * 읽다가 예외가 나면(없는 주문, 권한 없음) 구독을 지우고 그대로 던진다.
+     */
+    fun subscribe(orderId: Long, currentState: () -> OrderDto.OrderTrackingEvent): SseEmitter {
         val emitter = SseEmitter(EMITTER_TIMEOUT_MS)
-        emittersByOrderId.computeIfAbsent(orderId) { CopyOnWriteArrayList() }.add(emitter)
+        val subscription = Subscription(emitter)
 
         emitter.onCompletion { remove(orderId, emitter) }
         emitter.onTimeout {
@@ -42,21 +57,29 @@ class OrderEventPublisher {
         }
         emitter.onError { remove(orderId, emitter) }
 
-        sendMessage(orderId, emitter, initialEvent)
+        subscription.lock.withLock {
+            subscriptionsByOrderId.compute(orderId) { _, current -> (current ?: CopyOnWriteArrayList()).apply { add(subscription) } }
+            val event = try {
+                currentState()
+            } catch (ex: Exception) {
+                remove(orderId, emitter)
+                throw ex
+            }
+            sendMessage(orderId, emitter, event)
+        }
 
         return emitter
     }
 
     /** 주문 상태가 바뀔 때 호출한다. 해당 주문을 구독 중인 모든 클라이언트에 브로드캐스트한다. */
     fun publish(orderId: Long, event: OrderDto.OrderTrackingEvent) {
-        val emitters = emittersByOrderId[orderId] ?: return
-        emitters.toList().forEach { emitter -> sendMessage(orderId, emitter, event) }
+        subscriptionsByOrderId[orderId]?.forEach { it.lock.withLock { sendMessage(orderId, it.emitter, event) } }
     }
 
     @Scheduled(fixedRate = HEARTBEAT_INTERVAL_MS)
     fun heartbeat() {
-        emittersByOrderId.forEach { (orderId, emitters) ->
-            emitters.toList().forEach { emitter -> sendPing(orderId, emitter) }
+        subscriptionsByOrderId.forEach { (orderId, subscriptions) ->
+            subscriptions.forEach { sendPing(orderId, it.emitter) }
         }
     }
 
@@ -80,10 +103,15 @@ class OrderEventPublisher {
         }
     }
 
-    private fun remove(orderId: Long, emitter: SseEmitter) {
-        emittersByOrderId[orderId]?.remove(emitter)
-        if (emittersByOrderId[orderId]?.isEmpty() == true) {
-            emittersByOrderId.remove(orderId)
+    internal fun remove(orderId: Long, emitter: SseEmitter) {
+        subscriptionsByOrderId.computeIfPresent(orderId) { _, subscriptions ->
+            subscriptions.removeIf { it.emitter === emitter }
+            subscriptions.takeUnless { it.isEmpty() }
         }
     }
+
+    internal fun isSubscribed(orderId: Long, emitter: SseEmitter): Boolean =
+        subscriptionsByOrderId[orderId]?.any { it.emitter === emitter } == true
+
+    internal fun subscriberCount(orderId: Long): Int = subscriptionsByOrderId[orderId]?.size ?: 0
 }
